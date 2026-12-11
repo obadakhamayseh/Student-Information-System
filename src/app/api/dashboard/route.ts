@@ -1,85 +1,78 @@
-import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/session';
 import { MutahClient, SessionExpiredError } from '@/lib/upstream/client';
 import { parseDashboardHtml } from '@/lib/parsers/dashboard.parser';
+import { parseTranscriptHtml } from '@/lib/parsers/grades.parser';
 import { ServerCache, CACHE_TTL } from '@/lib/server-cache';
+import {
+  withAuthenticatedSession,
+  resolveCachedResource,
+  fetchProtectedPageShared,
+  jsonWithCacheMeta,
+} from '@/lib/upstream/data-service';
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const forceRefresh = searchParams.get('refresh') === 'true';
-  const session = await getSession();
 
-  if (!session.isLoggedIn || !session.cookies) {
-    return NextResponse.json(
-      { error: 'SESSION_EXPIRED', message: 'غير مسجل الدخول' },
-      { status: 401 }
-    );
-  }
+  return withAuthenticatedSession(async (ctx) => {
+    const resolved = await resolveCachedResource({
+      studentId: ctx.studentId,
+      resource: 'dashboard',
+      ttlMs: CACHE_TTL.DASHBOARD,
+      forceRefresh,
+      loader: async () => {
+        const [dashResult, marksResult] = await Promise.allSettled([
+          fetchProtectedPageShared(ctx, 'dashboard.jsp', forceRefresh),
+          fetchProtectedPageShared(ctx, 'studmarks.jsp', forceRefresh),
+        ]);
 
-  const studentId = session.studentId || 'unknown';
+        if (dashResult.status === 'rejected') {
+          throw dashResult.reason;
+        }
+        if (marksResult.status === 'rejected' && marksResult.reason instanceof SessionExpiredError) {
+          throw marksResult.reason;
+        }
 
-  // خدمة الكاش: إذا كانت البيانات محفوظة وحديثة — أرجعها فوراً دون طلب upstream
-  if (!forceRefresh) {
-    const cached = ServerCache.get(ServerCache.key(studentId, 'dashboard'));
-    if (cached) {
-      return NextResponse.json(cached);
-    }
-  }
+        const html = dashResult.value;
+        const marksHtml = marksResult.status === 'fulfilled' ? marksResult.value : '';
 
-  try {
-    // جلب dashboard و studmarks بالتوازي لتوفير الوقت
-    const [dashResult, marksResult] = await Promise.allSettled([
-      MutahClient.fetchProtectedPage('dashboard.jsp', session.cookies),
-      MutahClient.fetchProtectedPage('studmarks.jsp', session.cookies),
-    ]);
+        const data = parseDashboardHtml(html, marksHtml);
+        ctx.setStudentName(data.studentName);
 
-    const { html, updatedCookies } = dashResult.status === 'fulfilled'
-      ? dashResult.value
-      : { html: '', updatedCookies: '' };
+        // تسخين كاش العلامات تلقائياً من نفس صفحة studmarks.jsp لمنع طلب مكرر عند فتح /grades
+        if (marksHtml) {
+          try {
+            const transcriptData = parseTranscriptHtml(marksHtml, {
+              studentId: ctx.session.studentId,
+              studentName: data.studentName || ctx.session.studentName,
+              major: data.major,
+            });
+            ServerCache.set(
+              ServerCache.key(ctx.studentId, 'grades'),
+              transcriptData,
+              CACHE_TTL.GRADES
+            );
+          } catch {
+            // تجاهل أي خطأ ثانوي في التسخين المسبق
+          }
+        }
 
-    const marksHtml = marksResult.status === 'fulfilled' ? marksResult.value.html : '';
+        // إثراء بأسماء الدكاترة والقاعات من جريدة المواد
+        if (data.courses && data.courses.length > 0) {
+          try {
+            const { SubpClient } = await import('@/lib/upstream/subp.client');
+            data.courses = await SubpClient.enrichCourses(data.courses, forceRefresh);
+          } catch (err) {
+            console.warn('[DASHBOARD] Could not enrich courses with subp:', err);
+          }
+        }
 
-    // تحديث الكوكيز مرة واحدة
-    const finalCookies = updatedCookies || session.cookies;
-    if (finalCookies !== session.cookies) {
-      session.cookies = finalCookies;
-    }
+        return data;
+      },
+    });
 
-    const data = parseDashboardHtml(html, marksHtml);
-
-    // حفظ اسم الطالب في الجلسة إذا تغير
-    if (data.studentName && data.studentName !== session.studentName) {
-      session.studentName = data.studentName;
-    }
-    await session.save();
-
-    // إثراء بأسماء الدكاترة والقاعات من جريدة المواد
-    if (data.courses && data.courses.length > 0) {
-      try {
-        const { SubpClient } = await import('@/lib/upstream/subp.client');
-        data.courses = await SubpClient.enrichCourses(data.courses, forceRefresh);
-      } catch (err) {
-        console.warn('[DASHBOARD] Could not enrich courses with subp:', err);
-      }
-    }
-
-    // حفظ في الكاش
-    ServerCache.set(ServerCache.key(studentId, 'dashboard'), data, CACHE_TTL.DASHBOARD);
-
-    return NextResponse.json(data);
-  } catch (error: any) {
-    if (error instanceof SessionExpiredError) {
-      session.destroy();
-      return NextResponse.json(
-        { error: 'SESSION_EXPIRED', message: 'انتهت صلاحية الجلسة في بوابة الجامعة' },
-        { status: 401 }
-      );
-    }
-
-    console.error('Dashboard fetch error:', error);
-    return NextResponse.json(
-      { error: 'UPSTREAM_ERROR', message: error.message || 'فشل جلب بيانات لوحة التحكم' },
-      { status: 500 }
-    );
-  }
+    return jsonWithCacheMeta(resolved);
+  }, 'فشل جلب بيانات لوحة التحكم');
 }
+
+// Re-export MutahClient reference check for tree-shaking clarity
+void MutahClient;

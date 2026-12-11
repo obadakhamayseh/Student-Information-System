@@ -12,11 +12,8 @@ export default function LoginPage() {
   const [captchaInput, setCaptchaInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  // Captcha state
   const [captchaUrl, setCaptchaUrl] = useState<string | null>(null);
   const [isLoadingCaptcha, setIsLoadingCaptcha] = useState(true);
-
-  // Error state
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const isFetchingCaptchaRef = useRef(false);
@@ -92,7 +89,7 @@ export default function LoginPage() {
           router.push('/dashboard');
         } else {
           setErrorMessage(
-            data.error || 'رمز التحقق أو كلمة المرور غير صحيحة. تم تحديث الرمز، يرجى إدخال الرمز الجديد'
+            data.error || 'رمز التحقق أو كلمة المرور غير صحيحة. تم تحديث الرمز، يرجى إعادة المحاولة.'
           );
           loadCaptcha(true);
         }
@@ -104,203 +101,264 @@ export default function LoginPage() {
   };
 
   return (
-    <main className="min-h-screen bg-background text-on-surface flex flex-col justify-between p-4 sm:p-6 relative overflow-hidden font-body-md">
-      {/* Background Subtle Accent Gradients */}
-      <div className="absolute -top-32 -right-32 w-96 h-96 rounded-full bg-secondary/10 blur-3xl pointer-events-none" />
-      <div className="absolute -bottom-32 -left-32 w-96 h-96 rounded-full bg-primary/10 blur-3xl pointer-events-none" />
+    <div className="min-h-screen bg-[#f8fafc] grid grid-cols-1 lg:grid-cols-12">
+      {/* Right Architectural Brand Panel (Desktop) */}
+      <aside className="hidden lg:flex lg:col-span-5 bg-primary text-white p-10 xl:p-14 flex-col justify-between relative overflow-hidden">
+        <div
+          className="absolute inset-0 opacity-[0.06] pointer-events-none"
+          style={{
+            backgroundImage:
+              'radial-gradient(circle at 2px 2px, #ffffff 1px, transparent 0)',
+            backgroundSize: '28px 28px',
+          }}
+        />
 
-      {/* Top Banner Strip */}
-      <header className="w-full max-w-4xl mx-auto flex items-center justify-between py-2 px-3 sm:px-4 rounded-xl bg-surface-container-lowest/80 backdrop-blur-md shadow-sm border border-surface-container-high/40">
-        <div className="flex items-center gap-2 sm:gap-space-sm">
-          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-primary text-on-primary flex items-center justify-center shrink-0 shadow-sm">
-            <span className="material-symbols-outlined text-lg sm:text-xl">school</span>
+        <div className="relative z-10 flex items-center gap-3">
+          <div className="w-11 h-11 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center">
+            <span className="material-symbols-outlined text-2xl text-teal-300">school</span>
           </div>
-          <div className="flex flex-col">
-            <span className="font-headline-sm text-xs sm:text-sm text-primary font-bold">جامعة مؤتة</span>
-            <span className="font-label-sm text-[10px] sm:text-[11px] text-on-surface-variant font-medium">
-              بوابة الطالب الأكاديمية (SIS)
+          <div>
+            <p className="font-bold text-base leading-tight">جامعة مؤتة</p>
+            <p className="text-xs text-slate-300">وحدة القبول والتسجيل</p>
+          </div>
+        </div>
+
+        <div className="relative z-10 space-y-6 my-auto py-12">
+          <div className="space-y-3">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white/10 text-teal-200 border border-white/10">
+              <span className="w-1.5 h-1.5 rounded-full bg-teal-400" />
+              بوابة الطالب الأكاديمية الحديثة
             </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 text-xs font-label-sm bg-surface-container-low px-2 py-1 sm:px-2.5 rounded-lg shrink-0">
-          <span className="w-1.5 h-1.5 rounded-full bg-secondary animate-pulse" />
-          <span className="text-secondary font-bold text-[10px] sm:text-xs">اتصال آمن</span>
-        </div>
-      </header>
-
-      {/* Central Login Card */}
-      <div className="w-full max-w-md mx-auto my-auto py-8">
-        <div className="bg-surface-container-lowest rounded-2xl p-space-xl shadow-[0_4px_28px_rgba(0,18,41,0.08)] border border-surface-container-high/60 relative">
-          {/* Header */}
-          <div className="text-center mb-space-lg">
-            <div className="w-14 h-14 rounded-2xl bg-primary text-on-primary flex items-center justify-center mx-auto mb-3 shadow-md">
-              <span className="material-symbols-outlined text-3xl text-secondary-container">fingerprint</span>
-            </div>
-            <h1 className="font-headline-lg text-headline-lg text-primary">تسجيل الدخول الموحد</h1>
-            <p className="font-body-sm text-body-sm text-on-surface-variant mt-1">
-              الربط الآمن والمباشر مع بوابة الطالب المركزية لجامعة مؤتة
+            <h1 className="text-3xl xl:text-4xl font-bold leading-snug tracking-tight">
+              كل خدماتك الأكاديمية في واجهة واحدة منظمة وسريعة
+            </h1>
+            <p className="text-sm text-slate-300 leading-relaxed max-w-md">
+              تابع معدلك التراكمي، جدول المحاضرات والامتحانات، خطتك الدراسية، خريطة التخرج، والتسجيل الإلكتروني بربط مباشر وآمن مع خادم الجامعة.
             </p>
           </div>
 
-          {/* Error Alert */}
-          {errorMessage && (
-            <div className="mb-space-md p-space-md rounded-xl bg-error-container text-on-error-container text-xs flex items-center gap-space-xs border border-error/20">
-              <span className="material-symbols-outlined text-lg text-error shrink-0">error</span>
-              <span className="font-label-md">{errorMessage}</span>
-            </div>
-          )}
+          <div className="space-y-3 pt-4 border-t border-white/10">
+            {[
+              {
+                icon: 'verified_user',
+                title: 'حماية كاملة لبياناتك',
+                desc: 'لا يتم حفظ كلمة المرور أو أي بيانات أكاديمية على أي خادم خارجي.',
+              },
+              {
+                icon: 'sync',
+                title: 'مزامنة مباشرة مع البوابة الرسمية',
+                desc: 'جلسة مشفرة بتقنية HttpOnly مع ربط حي بجريدة المواد والشعب.',
+              },
+              {
+                icon: 'alt_route',
+                title: 'تخطيط أكاديمي ذكي للتخرج',
+                desc: 'تحقق تلقائي من المتطلبات السابقة وسقوف الساعات الفصلية.',
+              },
+            ].map((feat) => (
+              <div key={feat.title} className="flex items-start gap-3">
+                <div className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center shrink-0 mt-0.5">
+                  <span className="material-symbols-outlined text-[18px] text-teal-300">
+                    {feat.icon}
+                  </span>
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-white">{feat.title}</p>
+                  <p className="text-xs text-slate-300 mt-0.5">{feat.desc}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
 
-          {/* Form */}
-          <form onSubmit={handleSubmit} className="space-y-space-md">
-            {/* Student ID */}
+        <div className="relative z-10 flex items-center justify-between text-xs text-slate-400 pt-6 border-t border-white/10">
+          <span>عمادة القبول والتسجيل: 2372380 3 962+</span>
+          <span>Mutah SIS</span>
+        </div>
+      </aside>
+
+      {/* Left Login Form Area */}
+      <main className="lg:col-span-7 flex flex-col justify-between p-6 sm:p-10">
+        {/* Mobile Brand Header */}
+        <div className="flex lg:hidden items-center justify-between pb-6">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-primary text-white flex items-center justify-center">
+              <span className="material-symbols-outlined text-[20px]">school</span>
+            </div>
             <div>
-              <label className="block font-label-md text-label-md text-on-surface mb-1.5 font-bold">
-                الرقم الجامعي (Student ID)
-              </label>
-              <div className="relative">
+              <p className="font-bold text-sm text-slate-900">جامعة مؤتة</p>
+              <p className="text-[11px] text-slate-500">بوابة الطالب الأكاديمية</p>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-full">
+            <span className="w-1.5 h-1.5 rounded-full bg-teal-600" />
+            اتصال آمن
+          </span>
+        </div>
+
+        <div className="w-full max-w-md mx-auto my-auto">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 sm:p-8 space-y-6">
+            <div className="space-y-1.5">
+              <h2 className="text-xl font-bold text-slate-900">تسجيل الدخول</h2>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                أدخل رقمك الجامعي وكلمة المرور ورمز التحقق للدخول إلى نظام معلومات الطلبة.
+              </p>
+            </div>
+
+            {errorMessage && (
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5">
+                <span className="material-symbols-outlined text-[18px] text-rose-600 shrink-0 mt-0.5">
+                  error_outline
+                </span>
+                <span className="font-medium leading-relaxed">{errorMessage}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {/* Student ID */}
+              <div className="space-y-1.5">
+                <label htmlFor="studentId" className="block text-xs font-semibold text-slate-700">
+                  الرقم الجامعي
+                </label>
+                <div className="relative">
+                  <input
+                    id="studentId"
+                    type="text"
+                    dir="ltr"
+                    inputMode="numeric"
+                    autoComplete="username"
+                    value={studentId}
+                    onChange={(e) => setStudentId(e.target.value.replace(/\D/g, ''))}
+                    placeholder="120242222000"
+                    className="w-full h-11 bg-slate-50 border border-slate-200 rounded-xl px-10 text-slate-900 text-sm font-mono tabular-nums text-left focus:outline-none focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/15 transition-all"
+                    required
+                  />
+                  <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-[18px]">
+                    badge
+                  </span>
+                </div>
+              </div>
+
+              {/* Password */}
+              <div className="space-y-1.5">
+                <label htmlFor="password" className="block text-xs font-semibold text-slate-700">
+                  كلمة المرور
+                </label>
+                <div className="relative">
+                  <input
+                    id="password"
+                    type={showPassword ? 'text' : 'password'}
+                    dir="ltr"
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full h-11 bg-slate-50 border border-slate-200 rounded-xl px-10 text-slate-900 text-sm text-left focus:outline-none focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/15 transition-all"
+                    required
+                  />
+                  <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-[18px]">
+                    lock
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">
+                      {showPassword ? 'visibility_off' : 'visibility'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* CAPTCHA */}
+              <div className="space-y-1.5 pt-1">
+                <label htmlFor="captcha" className="block text-xs font-semibold text-slate-700">
+                  رمز التحقق (CAPTCHA)
+                </label>
+                <div className="flex items-center gap-2">
+                  <div className="h-12 flex-1 bg-slate-50 rounded-xl flex items-center justify-center overflow-hidden border border-slate-200 p-1">
+                    {isLoadingCaptcha ? (
+                      <div className="flex items-center gap-2 text-slate-500 text-xs">
+                        <span className="material-symbols-outlined text-[16px] animate-spin text-primary">
+                          progress_activity
+                        </span>
+                        <span>جارٍ تحميل الرمز...</span>
+                      </div>
+                    ) : captchaUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={captchaUrl}
+                        alt="رمز التحقق البصري"
+                        className="h-full object-contain contrast-125 select-none"
+                      />
+                    ) : (
+                      <span className="text-xs text-rose-600 font-medium">تعذر تحميل الرمز</span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => loadCaptcha(true)}
+                    disabled={isLoadingCaptcha}
+                    title="تحديث رمز التحقق"
+                    className="h-12 w-12 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    <span
+                      className={`material-symbols-outlined text-[20px] ${
+                        isLoadingCaptcha ? 'animate-spin' : ''
+                      }`}
+                    >
+                      refresh
+                    </span>
+                  </button>
+                </div>
+
                 <input
+                  id="captcha"
                   type="text"
                   dir="ltr"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  value={studentId}
-                  onChange={(e) => setStudentId(e.target.value.replace(/\D/g, ''))}
-                  placeholder="الرقم الجامعي..."
-                  className="w-full h-11 bg-surface-container-low border border-surface-container-high rounded-xl px-10 text-on-surface text-sm focus:outline-none focus:border-secondary focus:ring-1 focus:ring-secondary transition-all font-mono text-left"
+                  value={captchaInput}
+                  onChange={(e) => setCaptchaInput(e.target.value)}
+                  placeholder="أدخل الرمز الظاهر في الصورة"
+                  className="w-full h-11 bg-slate-50 border border-slate-200 rounded-xl px-4 text-slate-900 text-sm font-mono tracking-widest font-bold text-center focus:outline-none focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/15 transition-all"
                   required
                 />
-                <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant text-lg">
-                  badge
-                </span>
-              </div>
-            </div>
-
-            {/* Password */}
-            <div>
-              <label className="block font-label-md text-label-md text-on-surface mb-1.5 font-bold">
-                كلمة المرور
-              </label>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  dir="ltr"
-                  autoComplete="off"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full h-11 bg-surface-container-low border border-surface-container-high rounded-xl px-10 text-on-surface text-sm focus:outline-none focus:border-secondary focus:ring-1 focus:ring-secondary transition-all text-left"
-                  required
-                />
-                <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant text-lg">
-                  lock
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-lg">
-                    {showPassword ? 'visibility_off' : 'visibility'}
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            {/* CAPTCHA */}
-            <div className="pt-1">
-              <label className="block font-label-md text-label-md text-on-surface mb-1.5 font-bold">
-                رمز التحقق البصري (CAPTCHA)
-              </label>
-              <div className="flex items-center gap-space-sm mb-2">
-                <div className="h-12 flex-1 bg-surface-container-low rounded-xl flex items-center justify-center overflow-hidden border border-surface-container-high p-1">
-                  {isLoadingCaptcha ? (
-                    <div className="flex items-center gap-2 text-on-surface-variant text-xs font-label-sm">
-                      <span className="material-symbols-outlined text-sm animate-spin text-secondary">sync</span>
-                      <span>جاري جلب الرمز...</span>
-                    </div>
-                  ) : captchaUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={captchaUrl}
-                      alt="رمز التحقق"
-                      className="h-full object-contain filter contrast-125 select-none"
-                    />
-                  ) : (
-                    <span className="text-xs text-error font-label-sm">فشل تحميل الرمز</span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => loadCaptcha(true)}
-                  disabled={isLoadingCaptcha}
-                  title="تحديث رمز التحقق"
-                  className="h-12 w-12 rounded-xl bg-surface-container-high hover:bg-surface-variant text-on-surface flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 shrink-0"
-                >
-                  <span
-                    className={`material-symbols-outlined text-lg text-secondary ${
-                      isLoadingCaptcha ? 'animate-spin' : ''
-                    }`}
-                  >
-                    sync
-                  </span>
-                </button>
               </div>
 
-              <input
-                type="text"
-                dir="ltr"
-                value={captchaInput}
-                onChange={(e) => setCaptchaInput(e.target.value)}
-                placeholder="أدخل الرمز الظاهر أعلاه"
-                className="w-full h-11 bg-surface-container-low border border-surface-container-high rounded-xl px-4 text-on-surface text-base focus:outline-none focus:border-secondary focus:ring-1 focus:ring-secondary transition-all text-center font-mono tracking-widest font-bold"
-                required
-              />
-            </div>
-
-            {/* Submit Button */}
-            <div className="pt-2">
               <button
                 type="submit"
                 disabled={isPending || isLoadingCaptcha}
-                className="w-full h-12 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-headline-sm text-sm flex items-center justify-center gap-2 shadow-md hover:shadow-lg transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                className="w-full h-11 mt-2 rounded-xl bg-primary hover:bg-primary-container text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {isPending ? (
                   <>
-                    <span className="material-symbols-outlined text-lg animate-spin">progress_activity</span>
-                    <span>جاري التحقق والمطابقة...</span>
+                    <span className="material-symbols-outlined text-[18px] animate-spin">
+                      progress_activity
+                    </span>
+                    <span>جارٍ التحقق من البيانات...</span>
                   </>
                 ) : (
                   <>
                     <span>دخول البوابة الأكاديمية</span>
-                    <span className="material-symbols-outlined text-lg">arrow_back</span>
+                    <span className="material-symbols-outlined text-[18px]">arrow_back</span>
                   </>
                 )}
               </button>
-            </div>
-          </form>
+            </form>
 
-          {/* Security & Guarantee Strip */}
-          <div className="mt-space-lg pt-space-md border-t border-surface-container-high/60 flex items-center justify-center gap-2 text-on-surface-variant text-xs font-label-sm">
-            <span className="material-symbols-outlined text-secondary text-base">verified_user</span>
-            <span>جلسة معتمدة بتشفير HttpOnly آمن وبدون تخزين كلمات المرور</span>
+            <div className="pt-4 border-t border-slate-100 flex items-center justify-center gap-2 text-[11px] text-slate-500">
+              <span className="material-symbols-outlined text-[16px] text-teal-600">
+                verified_user
+              </span>
+              <span>جلسة مشفرة HttpOnly • لا يتم حفظ كلمات المرور مطلقاً</span>
+            </div>
           </div>
         </div>
 
-        {/* Footer Support Info */}
-        <div className="text-center mt-6 text-on-surface-variant text-xs font-label-sm flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-4">
-          <span className="flex items-center gap-1">
-            <span className="material-symbols-outlined text-sm text-secondary">support_agent</span>
-            عمادة القبول والتسجيل: +962 3 2372380
-          </span>
-          <span className="hidden sm:inline">•</span>
-          <span>جامعة مؤتة © 2024</span>
-        </div>
-      </div>
-
-      <footer className="text-center py-2 text-xs font-label-sm text-on-surface-variant/80">
-        بوابة الطالب المطورة بنظام Next.js 16 مع واجهة التصميم الأكاديمي الموحدة
-      </footer>
-    </main>
+        <footer className="text-center pt-6 text-xs text-slate-400">
+          جامعة مؤتة — نظام معلومات الطلبة
+        </footer>
+      </main>
+    </div>
   );
 }

@@ -1,56 +1,52 @@
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/session';
-import { MutahClient, SessionExpiredError } from '@/lib/upstream/client';
+import { MutahClient } from '@/lib/upstream/client';
+import { ServerCache } from '@/lib/server-cache';
+import { withAuthenticatedSession } from '@/lib/upstream/data-service';
+
+const ALLOWED_REDIRECT_PAGES = new Set(['registplan.jsp', 'regmenu.jsp']);
 
 export async function POST(request: Request) {
-  const session = await getSession();
-
-  if (!session.isLoggedIn || !session.cookies) {
-    return NextResponse.json(
-      { error: 'SESSION_EXPIRED', message: 'غير مسجل الدخول' },
-      { status: 401 }
-    );
-  }
-
-  try {
+  return withAuthenticatedSession(async (ctx) => {
     const body = await request.json();
     const { action, courseNumber, section, csrfToken, redirectPage } = body;
 
-    if (!action || !courseNumber || !section || !csrfToken) {
+    if (action !== 'add' && action !== 'drop') {
+      return NextResponse.json(
+        { error: 'INVALID_REQUEST', message: 'نوع العملية غير صالح (يجب أن يكون إضافة أو سحب)' },
+        { status: 400 }
+      );
+    }
+
+    if (!courseNumber || !section || !csrfToken) {
       return NextResponse.json(
         { error: 'INVALID_REQUEST', message: 'جميع الحقول مطلوبة لإتمام عملية التسجيل' },
         { status: 400 }
       );
     }
 
+    const safeRedirectPage =
+      typeof redirectPage === 'string' && ALLOWED_REDIRECT_PAGES.has(redirectPage)
+        ? redirectPage
+        : 'registplan.jsp';
+
     const result = await MutahClient.executeRegistrationAction({
       action,
-      courseNumber,
-      section,
-      csrfToken,
-      cookies: session.cookies,
-      redirectPage: redirectPage || 'registplan.jsp',
+      courseNumber: String(courseNumber).trim(),
+      section: String(section).trim(),
+      csrfToken: String(csrfToken),
+      cookies: ctx.getCookies(),
+      redirectPage: safeRedirectPage,
     });
 
-    if (result.updatedCookies && result.updatedCookies !== session.cookies) {
-      session.cookies = result.updatedCookies;
-      await session.save();
+    ctx.mergeUpdatedCookies(result.updatedCookies);
+
+    if (result.success) {
+      ServerCache.invalidateSession(ctx.studentId);
     }
 
-    return NextResponse.json(result);
-  } catch (error: any) {
-    if (error instanceof SessionExpiredError) {
-      session.destroy();
-      return NextResponse.json(
-        { error: 'SESSION_EXPIRED', message: 'انتهت صلاحية الجلسة في بوابة الجامعة' },
-        { status: 401 }
-      );
-    }
-
-    console.error('Registration action error:', error);
-    return NextResponse.json(
-      { error: 'ACTION_FAILED', message: error.message || 'فشل تنفيذ عملية التسجيل' },
-      { status: 500 }
-    );
-  }
+    return NextResponse.json({
+      success: result.success,
+      message: result.message,
+    });
+  }, 'فشل تنفيذ عملية التسجيل');
 }

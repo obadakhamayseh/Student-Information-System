@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 
 interface HeaderProps {
   studentId?: string;
@@ -9,42 +9,51 @@ interface HeaderProps {
   onOpenMobileSidebar?: () => void;
 }
 
+const ROUTE_TITLES: { prefix: string; title: string }[] = [
+  { prefix: '/dashboard', title: 'لوحة التحكم' },
+  { prefix: '/grades', title: 'السجل الأكاديمي والعلامات' },
+  { prefix: '/schedule', title: 'الجدول الدراسي والامتحانات' },
+  { prefix: '/plan', title: 'الخطة الدراسية' },
+  { prefix: '/advising', title: 'الإرشاد الأكاديمي الذكي' },
+  { prefix: '/roadmap', title: 'خريطة التخرج' },
+  { prefix: '/registration/expansion', title: 'طلبات توسعة الشعب' },
+  { prefix: '/registration/plan', title: 'التسجيل من الخطة' },
+  { prefix: '/registration', title: 'التسجيل الإلكتروني' },
+];
+
 export default function Header({
   studentId: initialStudentId,
   studentName: initialStudentName,
   onOpenMobileSidebar,
 }: HeaderProps) {
   const router = useRouter();
+  const pathname = usePathname();
   const [loggingOut, setLoggingOut] = useState(false);
-  const [syncing, setSyncing] = useState(false);
-
-  const [studentInfo, setStudentInfo] = useState<{
-    id?: string;
-    name?: string;
-    academicStatus?: string;
-    currentSemester?: string;
-  }>({
+  const [studentInfo, setStudentInfo] = useState<{ id?: string; name?: string }>({
     id: initialStudentId,
     name: initialStudentName,
   });
 
   useEffect(() => {
+    let active = true;
     async function fetchHeaderMeta() {
       try {
         const res = await fetch('/api/auth/me', { cache: 'no-store' });
-        if (res.ok) {
+        if (res.ok && active) {
           const json = await res.json();
-          setStudentInfo((prev) => ({
-            ...prev,
+          setStudentInfo({
             id: json.studentId || initialStudentId,
             name: json.studentName || initialStudentName,
-          }));
+          });
         }
       } catch {
-        // fallback to initial
+        // fallback to server props
       }
     }
     fetchHeaderMeta();
+    return () => {
+      active = false;
+    };
   }, [initialStudentId, initialStudentName]);
 
   const handleLogout = async () => {
@@ -60,75 +69,62 @@ export default function Header({
     }
   };
 
-  const handleSync = () => {
-    setSyncing(true);
-    router.refresh();
-    setTimeout(() => setSyncing(false), 800);
-  };
+  const currentPageTitle =
+    ROUTE_TITLES.find((r) => pathname.startsWith(r.prefix))?.title || 'بوابة الطالب';
 
-  const displayName = studentInfo.name || initialStudentName || 'طالب';
+  const displayName = studentInfo.name || initialStudentName || 'طالب جامعة مؤتة';
   const displayId = studentInfo.id || initialStudentId || '—';
-  const displaySemester = studentInfo.currentSemester || 'الفصل الأول 2026/2027';
+  const initials = displayName
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join('');
 
   return (
-    <header className="fixed top-0 right-0 lg:right-72 left-0 z-40 bg-surface-container-lowest/95 backdrop-blur-xl border-b border-surface-container-high/40 shadow-sm">
-      <div className="h-16 px-3 sm:px-4 lg:px-space-lg flex items-center justify-between">
-
-        {/* Left: Mobile Menu + Semester Badge */}
-        <div className="flex items-center gap-2 sm:gap-3">
+    <header className="fixed top-0 right-0 lg:right-64 left-0 z-30 h-16 bg-white/95 backdrop-blur-md border-b border-slate-200/80 no-print">
+      <div className="h-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+        {/* Right: Mobile menu + Contextual Title */}
+        <div className="flex items-center gap-3 min-w-0">
           <button
             onClick={onOpenMobileSidebar}
-            className="lg:hidden p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
-            title="القائمة"
+            aria-label="فتح القائمة"
+            className="lg:hidden p-2 -mr-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
           >
-            <span className="material-symbols-outlined text-2xl">menu</span>
+            <span className="material-symbols-outlined text-[22px]">menu</span>
           </button>
 
-          <span className="bg-primary/10 text-primary px-3 py-1 rounded-full text-xs font-bold">
-            {displaySemester}
+          <span className="text-sm font-bold text-slate-800 truncate">
+            {currentPageTitle}
           </span>
         </div>
 
-        {/* Right: Profile + Actions */}
-        <div className="flex items-center gap-2">
-          {/* Student Info */}
-          <div className="flex items-center gap-2">
-            <div className="flex flex-col text-right">
-              <span className="font-bold text-sm text-on-surface leading-tight max-w-[130px] sm:max-w-none truncate">
+        {/* Left: Student Identity + Logout */}
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="hidden sm:flex flex-col text-right">
+              <span className="text-xs font-bold text-slate-800 leading-tight max-w-[180px] truncate">
                 {displayName}
               </span>
-              <span className="text-xs text-on-surface-variant" dir="ltr">
+              <span className="text-[11px] text-slate-500 font-mono tabular-nums" dir="ltr">
                 {displayId}
               </span>
             </div>
-            <div className="w-9 h-9 rounded-full bg-primary flex items-center justify-center text-on-primary shadow-sm shrink-0">
-              <span className="material-symbols-outlined text-lg">person</span>
+            <div className="w-8 h-8 rounded-full bg-primary/10 text-primary border border-primary/15 flex items-center justify-center text-xs font-bold shrink-0">
+              {initials || <span className="material-symbols-outlined text-[18px]">person</span>}
             </div>
           </div>
 
-          {/* Divider */}
-          <div className="w-px h-8 bg-surface-container-high mx-1 hidden sm:block" />
+          <div className="w-px h-6 bg-slate-200" />
 
-          {/* Sync Button */}
-          <button
-            onClick={handleSync}
-            disabled={syncing}
-            className="p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-primary transition-colors"
-            title="تحديث البيانات"
-          >
-            <span className={`material-symbols-outlined text-xl ${syncing ? 'animate-spin' : ''}`}>
-              sync
-            </span>
-          </button>
-
-          {/* Logout */}
           <button
             onClick={handleLogout}
             disabled={loggingOut}
-            className="p-2 rounded-lg text-on-surface-variant hover:bg-error-container hover:text-on-error-container transition-colors"
             title="تسجيل الخروج"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-50"
           >
-            <span className="material-symbols-outlined text-xl text-error">logout</span>
+            <span className="material-symbols-outlined text-[18px]">logout</span>
+            <span className="hidden sm:inline">{loggingOut ? 'جارٍ الخروج...' : 'خروج'}</span>
           </button>
         </div>
       </div>

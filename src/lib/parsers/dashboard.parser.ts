@@ -1,6 +1,7 @@
 import * as cheerio from 'cheerio';
 import { DashboardData, DashboardDataSchema } from '@/lib/schemas/student.schema';
 import { getOfficialCreditHours } from '@/lib/course-catalog';
+import { buildHeaderColumnMap, inferNextSemesterName } from '@/lib/parsers/table-utils';
 
 /**
  * دالة نقية لتحليل صفحة dashboard.jsp واستخراج بيانات الطالب بدقة 100%
@@ -190,6 +191,15 @@ export function parseDashboardHtml(html: string, marksHtml?: string): DashboardD
       !headerText.includes('المرشد') &&
       !headerText.includes('الرقم الجامعي')
     ) {
+      const colMap = buildHeaderColumnMap($, table, {
+        courseNumber: ['رقم المادة', 'رمز المادة', 'الرقم'],
+        courseName: ['اسم المادة', 'المادة', 'المساق'],
+        section: ['الشعبة', 'شعبة'],
+        room: ['القاعة', 'المبنى', 'الموقع'],
+        time: ['الوقت', 'التوقيت', 'الموعد'],
+        days: ['الأيام', 'الايام', 'اليوم'],
+      });
+
       $(table)
         .find('tr')
         .slice(1)
@@ -203,12 +213,12 @@ export function parseDashboardHtml(html: string, marksHtml?: string): DashboardD
               offset = 1;
             }
 
-            const cNumber = rowTexts[offset] || '';
-            const cName = rowTexts[offset + 1] || '';
-            const cSection = rowTexts[offset + 2] || '1';
-            const cRoom = rowTexts[offset + 3] || '';
-            const cTime = rowTexts[offset + 4] || '';
-            const cDays = rowTexts[offset + 5] || '';
+            const cNumber = rowTexts[colMap.courseNumber ?? offset] || '';
+            const cName = rowTexts[colMap.courseName ?? offset + 1] || '';
+            const cSection = rowTexts[colMap.section ?? offset + 2] || '1';
+            const cRoom = rowTexts[colMap.room ?? offset + 3] || '';
+            const cTime = rowTexts[colMap.time ?? offset + 4] || '';
+            const cDays = rowTexts[colMap.days ?? offset + 5] || '';
 
             if (cNumber && cName && !cName.includes('المجموع') && !cName.includes(':')) {
               const crHours = getOfficialCreditHours(cNumber, cName);
@@ -259,7 +269,7 @@ export function parseDashboardHtml(html: string, marksHtml?: string): DashboardD
     paidHours,
     financialBalance,
     studyPlan,
-    currentSemester: 'الفصل الأول 2026/2027',
+    currentSemester: findAttr('الفصل الدراسي', 'الفصل الحالي') || inferNextSemesterName(lastSemesterName),
     militaryStatus,
     militaryExpireDate,
     acceptanceNotesCount,

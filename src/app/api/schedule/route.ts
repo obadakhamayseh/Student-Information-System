@@ -1,79 +1,78 @@
-import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/session';
-import { MutahClient, SessionExpiredError } from '@/lib/upstream/client';
+import { SessionExpiredError } from '@/lib/upstream/client';
 import { parseDashboardHtml } from '@/lib/parsers/dashboard.parser';
+import { parseExamScheduleHtml } from '@/lib/parsers/schedule.parser';
 import { ServerCache, CACHE_TTL } from '@/lib/server-cache';
+import type { DashboardData } from '@/lib/schemas/student.schema';
+import {
+  withAuthenticatedSession,
+  resolveCachedResource,
+  fetchProtectedPageShared,
+  jsonWithCacheMeta,
+} from '@/lib/upstream/data-service';
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const forceRefresh = searchParams.get('refresh') === 'true';
-  const session = await getSession();
 
-  if (!session.isLoggedIn || !session.cookies) {
-    return NextResponse.json(
-      { error: 'SESSION_EXPIRED', message: 'غير مسجل الدخول' },
-      { status: 401 }
-    );
-  }
+  return withAuthenticatedSession(async (ctx) => {
+    const resolved = await resolveCachedResource({
+      studentId: ctx.studentId,
+      resource: 'schedule',
+      ttlMs: CACHE_TTL.SCHEDULE,
+      forceRefresh,
+      loader: async () => {
+        // إعادة استخدام لوحة التحكم المخزّنة إن كانت حديثة لتفادي طلب dashboard.jsp مجدداً
+        const cachedDash = !forceRefresh
+          ? ServerCache.get<DashboardData>(ServerCache.key(ctx.studentId, 'dashboard'))
+          : null;
 
-  const studentId = session.studentId || 'unknown';
+        const [dashResult, examResult] = await Promise.allSettled([
+          cachedDash
+            ? Promise.resolve(cachedDash)
+            : fetchProtectedPageShared(ctx, 'dashboard.jsp', forceRefresh).then((html) =>
+                parseDashboardHtml(html)
+              ),
+          fetchProtectedPageShared(ctx, 'examschedule.jsp', forceRefresh),
+        ]);
 
-  if (!forceRefresh) {
-    const cached = ServerCache.get(ServerCache.key(studentId, 'schedule'));
-    if (cached) {
-      return NextResponse.json(cached);
-    }
-  }
+        if (dashResult.status === 'rejected') {
+          throw dashResult.reason;
+        }
+        if (examResult.status === 'rejected' && examResult.reason instanceof SessionExpiredError) {
+          throw examResult.reason;
+        }
 
-  try {
-    const { html: dashHtml, updatedCookies } = await MutahClient.fetchProtectedPage(
-      'dashboard.jsp',
-      session.cookies
-    );
+        const dashData = dashResult.value;
+        const examHtml = examResult.status === 'fulfilled' ? examResult.value : '';
+        const exams = examHtml ? parseExamScheduleHtml(examHtml).exams : [];
 
-    if (updatedCookies && updatedCookies !== session.cookies) {
-      session.cookies = updatedCookies;
-      await session.save();
-    }
+        let weeklySchedule = dashData.courses || [];
+        const needsEnrichment =
+          forceRefresh || weeklySchedule.some((c) => !c.instructor || c.instructor.trim() === '');
 
-    const dashData = parseDashboardHtml(dashHtml);
+        if (weeklySchedule.length > 0 && needsEnrichment) {
+          try {
+            const { SubpClient } = await import('@/lib/upstream/subp.client');
+            weeklySchedule = await SubpClient.enrichCourses(weeklySchedule, forceRefresh);
+          } catch (err) {
+            console.warn('[SCHEDULE] Could not enrich courses with subp:', err);
+          }
+        }
 
-    let weeklySchedule = dashData.courses || [];
-    if (weeklySchedule.length > 0) {
-      try {
-        const { SubpClient } = await import('@/lib/upstream/subp.client');
-        weeklySchedule = await SubpClient.enrichCourses(weeklySchedule, forceRefresh);
-      } catch (err) {
-        console.warn('[SCHEDULE] Could not enrich courses with subp:', err);
-      }
-    }
+        ctx.setStudentName(dashData.studentName);
 
-    const responseData = {
-      currentSemester: dashData.currentSemester || 'الفصل الحالي',
-      totalRegisteredHours: dashData.registeredHours || 0,
-      weeklySchedule,
-      exams: [],
-      studentId: session.studentId,
-      studentName: session.studentName || dashData.studentName,
-      major: dashData.major,
-    };
+        return {
+          currentSemester: dashData.currentSemester || 'الفصل الحالي',
+          totalRegisteredHours: dashData.registeredHours || 0,
+          weeklySchedule,
+          exams,
+          studentId: ctx.session.studentId,
+          studentName: ctx.session.studentName || dashData.studentName,
+          major: dashData.major,
+        };
+      },
+    });
 
-    ServerCache.set(ServerCache.key(studentId, 'schedule'), responseData, CACHE_TTL.SCHEDULE);
-
-    return NextResponse.json(responseData);
-  } catch (error: any) {
-    if (error instanceof SessionExpiredError) {
-      session.destroy();
-      return NextResponse.json(
-        { error: 'SESSION_EXPIRED', message: 'انتهت صلاحية الجلسة في بوابة الجامعة' },
-        { status: 401 }
-      );
-    }
-
-    console.error('Schedule fetch error:', error);
-    return NextResponse.json(
-      { error: 'UPSTREAM_ERROR', message: error.message || 'فشل جلب جدول المحاضرات' },
-      { status: 500 }
-    );
-  }
+    return jsonWithCacheMeta(resolved);
+  }, 'فشل جلب جدول المحاضرات والامتحانات');
 }

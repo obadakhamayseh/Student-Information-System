@@ -1,5 +1,6 @@
 import * as cheerio from 'cheerio';
 import { ScheduleData, ScheduleDataSchema, ExamItem } from '@/lib/schemas/schedule.schema';
+import { buildHeaderColumnMap } from '@/lib/parsers/table-utils';
 
 /**
  * دالة نقية لتحليل جدول الامتحانات من examschedule.jsp بدقة 100%
@@ -23,6 +24,17 @@ export function parseExamScheduleHtml(html: string): ScheduleData {
       tableText.includes('رقم المادة') ||
       tableText.includes('القاعة')
     ) {
+      const colMap = buildHeaderColumnMap($, table, {
+        courseNumber: ['رقم المادة', 'رمز المادة'],
+        courseName: ['اسم المادة', 'المساق'],
+        section: ['الشعبة', 'شعبة'],
+        date: ['تاريخ', 'التاريخ', 'اليوم'],
+        time: ['الوقت', 'التوقيت'],
+        type: ['النوع', 'نوع الامتحان', 'مكان'],
+        room: ['القاعة', 'القاعات', 'الموقع'],
+        notes: ['ملاحظات', 'الجلوس'],
+      });
+
       $(table)
         .find('tr')
         .slice(1)
@@ -31,20 +43,19 @@ export function parseExamScheduleHtml(html: string): ScheduleData {
           if (cells.length >= 6) {
             const texts = cells.map((__, c) => clean($(c).text())).get();
 
-            // فحص إذا كان العمود الأول هو الرقم التسلسلي #
             let offset = 0;
             if (/^\d+$/.test(texts[0]) && texts[0].length < 4 && texts[1] && texts[1].length >= 4) {
               offset = 1;
             }
 
-            const cNumber = texts[offset] || '';
-            const cName = texts[offset + 1] || '';
-            const section = texts[offset + 2] || '1';
-            const rawDate = texts[offset + 3] || '';
-            const examTime = texts[offset + 4] || '';
-            const examTypeRaw = texts[offset + 5] || '';
-            const rawRoom = texts[offset + 6] || '';
-            const notes = texts[offset + 7] || '';
+            const cNumber = texts[colMap.courseNumber ?? offset] || '';
+            const cName = texts[colMap.courseName ?? offset + 1] || '';
+            const section = texts[colMap.section ?? offset + 2] || '1';
+            const rawDate = texts[colMap.date ?? offset + 3] || '';
+            const examTime = texts[colMap.time ?? offset + 4] || '';
+            const examTypeRaw = texts[colMap.type ?? offset + 5] || '';
+            const rawRoom = texts[colMap.room ?? offset + 6] || '';
+            const notes = texts[colMap.notes ?? offset + 7] || '';
 
             // استخراج اليوم والتاريخ من "2026/08/29 (السبت)"
             let examDay = '';

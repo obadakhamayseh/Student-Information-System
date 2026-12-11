@@ -13,8 +13,6 @@ export const LoginRequestSchema = z.object({
   captchaInput: z
     .string()
     .min(1, 'يرجى إدخال رمز التحقق (CAPTCHA)'),
-  csrfToken: z.string().optional(),
-  tempCookies: z.string().optional(),
 });
 
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;

@@ -26,7 +26,6 @@ export async function GET() {
 
     return NextResponse.json({
       captchaUrl: dataUri,
-      csrfToken,
     });
   } catch (error: any) {
     console.error('Error generating captcha:', error);

@@ -2,10 +2,23 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import type { ScheduleData } from '@/lib/schemas/schedule.schema';
+import type { ScheduleData, ExamItem } from '@/lib/schemas/schedule.schema';
 import type { CourseItem } from '@/lib/schemas/student.schema';
 import { exportToCsv } from '@/lib/export-utils';
 import { PrintHeader, PrintFooter } from '@/components/print-header';
+import { PageHeader } from '@/components/ui/page-header';
+import { StatCard } from '@/components/ui/stat-card';
+import { SectionCard } from '@/components/ui/section-card';
+import { StatusBadge } from '@/components/ui/status-badge';
+import { PageSkeleton, ErrorState, EmptyState } from '@/components/ui/state-views';
+
+const WEEKDAYS = [
+  { key: 'sun' as const, label: 'الأحد', code: 'أ / ح' },
+  { key: 'mon' as const, label: 'الإثنين', code: 'ن' },
+  { key: 'tue' as const, label: 'الثلاثاء', code: 'ث' },
+  { key: 'wed' as const, label: 'الأربعاء', code: 'ر' },
+  { key: 'thu' as const, label: 'الخميس', code: 'خ' },
+];
 
 export default function SchedulePage() {
   const router = useRouter();
@@ -13,6 +26,7 @@ export default function SchedulePage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'weekly' | 'exams'>('weekly');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [showExportModal, setShowExportModal] = useState(false);
 
@@ -52,30 +66,40 @@ export default function SchedulePage() {
   }, []);
 
   const scheduleList: CourseItem[] = useMemo(() => data?.weeklySchedule || [], [data]);
+  const examsList: ExamItem[] = useMemo(() => data?.exams || [], [data]);
 
   const courseCount = scheduleList.length;
   const totalCreditHours =
     data?.totalRegisteredHours ||
     scheduleList.reduce((sum, c) => {
-      if (c.creditHours && c.creditHours > 0) {
-        return sum + c.creditHours;
-      }
-      if (c.courseName.includes('مشروع تخرج 1') || c.courseName.includes('مشروع تخرج1')) {
-        return sum + 1;
-      }
+      if (c.creditHours && c.creditHours > 0) return sum + c.creditHours;
+      if (c.courseName.includes('مشروع تخرج 1') || c.courseName.includes('مشروع تخرج1')) return sum + 1;
       return sum + 3;
     }, 0);
 
-  // Trigger iCal Download with real student courses
+  const doesMeetOn = (course: CourseItem, dayKey: 'sun' | 'mon' | 'tue' | 'wed' | 'thu') => {
+    const d = course.days || '';
+    if (dayKey === 'sun') return d.includes('أ') || d.includes('ح');
+    if (dayKey === 'mon') return d.includes('ن');
+    if (dayKey === 'tue') return d.includes('ث');
+    if (dayKey === 'wed') return d.includes('ر');
+    if (dayKey === 'thu') return d.includes('خ');
+    return false;
+  };
+
   const triggerDownloadICal = () => {
     if (!scheduleList.length) return;
 
-    const icsEvents = scheduleList.map((c) => `BEGIN:VEVENT
+    const icsEvents = scheduleList
+      .map(
+        (c) => `BEGIN:VEVENT
 SUMMARY:${c.courseName} (${c.courseNumber})
-DESCRIPTION:شعبة ${c.section || '1'} - مدرس المساق: ${c.instructor || 'هيئة التدريس'} - ${c.days || 'أيام المحاضرة'} - ${c.time || ''}
+DESCRIPTION:شعبة ${c.section || '1'} - مدرس المساق: ${c.instructor || 'هيئة التدريس'} - ${c.days || ''} - ${c.time || ''}
 LOCATION:جامعة مؤتة - ${c.room || 'الحرم الجامعي'}
 STATUS:CONFIRMED
-END:VEVENT`).join('\n');
+END:VEVENT`
+      )
+      .join('\n');
 
     const icsContent = `BEGIN:VCALENDAR
 VERSION:2.0
@@ -88,29 +112,38 @@ ${icsEvents}
 END:VCALENDAR`;
 
     const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
+    link.href = url;
     link.setAttribute('download', 'Mutah_Weekly_Schedule.ics');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
     setShowExportModal(false);
   };
 
   const handleExportCsv = () => {
+    if (activeTab === 'exams' && examsList.length > 0) {
+      const headers = ['رقم المقرر', 'اسم المقرر', 'الشعبة', 'التاريخ', 'اليوم', 'الوقت', 'القاعة', 'النوع', 'ملاحظات'];
+      const rows = examsList.map((e) => [
+        e.courseNumber,
+        e.courseName,
+        e.section || '—',
+        e.examDate || '—',
+        e.examDay || '—',
+        e.examTime || '—',
+        e.room || '—',
+        e.examType || '—',
+        e.seatNumber || '—',
+      ]);
+      exportToCsv(`جدول_الامتحانات_${data?.studentId || 'جامعة_مؤتة'}.csv`, headers, rows);
+      setShowExportModal(false);
+      return;
+    }
+
     if (!scheduleList.length) return;
-
-    const headers = [
-      'رقم المقرر',
-      'اسم المقرر',
-      'الشعبة',
-      'الساعات المعتمدة',
-      'أيام المحاضرة',
-      'الوقت',
-      'القاعة',
-      'مدرس المساق',
-    ];
-
+    const headers = ['رقم المقرر', 'اسم المقرر', 'الشعبة', 'الساعات المعتمدة', 'أيام المحاضرة', 'الوقت', 'القاعة', 'مدرس المساق'];
     const rows = scheduleList.map((c) => [
       c.courseNumber,
       c.courseName,
@@ -121,485 +154,468 @@ END:VCALENDAR`;
       c.room || '—',
       c.instructor || 'هيئة تدريسية',
     ]);
-
-    const filename = `الجدول_الدراسي_${data?.studentId || 'جامعة_مؤتة'}_${new Date().toISOString().slice(0, 10)}.csv`;
-    exportToCsv(filename, headers, rows);
+    exportToCsv(
+      `الجدول_الدراسي_${data?.studentId || 'جامعة_مؤتة'}_${new Date().toISOString().slice(0, 10)}.csv`,
+      headers,
+      rows
+    );
     setShowExportModal(false);
   };
 
-  // Helper to test if course meets on a specific day:
-  // Sun: ح or أ
-  // Mon: ن
-  // Tue: ث
-  // Wed: ر
-  // Thu: خ
-  const doesMeetOn = (course: CourseItem, dayKey: 'sun' | 'mon' | 'tue' | 'wed' | 'thu') => {
-    const d = course.days || '';
-    if (dayKey === 'sun') return d.includes('أ') || d.includes('ح');
-    if (dayKey === 'mon') return d.includes('ن');
-    if (dayKey === 'tue') return d.includes('ث');
-    if (dayKey === 'wed') return d.includes('ر');
-    if (dayKey === 'thu') return d.includes('خ');
-    return false;
-  };
-
   if (loading) {
-    return (
-      <div className="flex flex-col w-full gap-space-lg animate-pulse">
-        <div className="h-44 bg-surface-container-low rounded-xl" />
-        <div className="h-16 bg-surface-container-low rounded-xl" />
-        <div className="h-96 bg-surface-container-low rounded-xl" />
-      </div>
-    );
+    return <PageSkeleton cards={3} />;
   }
 
   if (error && !data) {
     return (
-      <div className="max-w-xl mx-auto pt-16 text-center">
-        <div className="bg-error-container/20 border border-error/30 rounded-2xl p-6 text-on-surface">
-          <span className="material-symbols-outlined text-4xl text-error mb-3">error</span>
-          <h2 className="text-lg font-bold text-primary mb-2">تعذر عرض الجدول</h2>
-          <p className="text-xs text-on-surface-variant mb-6">{error}</p>
-          <button
-            onClick={() => fetchSchedule(true)}
-            className="px-4 py-2 bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-2 cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-base">refresh</span>
-            <span>إعادة المحاولة</span>
-          </button>
-        </div>
-      </div>
+      <ErrorState
+        title="تعذر عرض الجدول الدراسي"
+        message={error}
+        onRetry={() => fetchSchedule(true)}
+      />
     );
   }
 
   return (
-    <div className="flex flex-col w-full gap-space-lg">
-      {/* رأس الطباعة الرسمي للجامعة (يظهر فقط عند الطباعة أو حفظ PDF) */}
+    <div className="space-y-6">
       <PrintHeader
-        documentTitle="الجدول الدراسي الأسبوعي المعتمد"
+        documentTitle={
+          activeTab === 'exams'
+            ? 'جدول الامتحانات الرسمي'
+            : 'الجدول الدراسي الأسبوعي المعتمد'
+        }
         studentName={data?.studentName}
         studentId={data?.studentId}
         major={data?.major}
         academicYear={data?.currentSemester}
         extraStats={[
-          { label: 'عدد المساقات المسجلة', value: `${courseCount} مواد` },
-          { label: 'مجموع الساعات المعتمدة', value: `${totalCreditHours} س.م` },
-          { label: 'حالة الجدول', value: 'معتمد ومثبت' },
+          { label: 'عدد المساقات', value: `${courseCount} مواد` },
+          { label: 'مجموع الساعات', value: `${totalCreditHours} س.م` },
+          { label: 'الامتحانات المرصودة', value: `${examsList.length}` },
         ]}
       />
 
-      {/* جدول المساقات المنظم للطباعة الرسمية (يظهر فقط في الطباعة/PDF) */}
+      {/* Print-only formal table */}
       <div className="hidden print:block w-full">
-        <h3 className="text-sm font-bold text-gray-900 mb-2 border-b pb-1">
+        <h3 className="text-sm font-bold text-slate-900 mb-2 border-b pb-1">
           تفاصيل المساقات المسجلة والقاعات التدريسية:
         </h3>
         <table className="w-full text-xs text-right border-collapse">
           <thead>
-            <tr className="bg-gray-100">
-              <th className="border p-2">رقم المساق</th>
-              <th className="border p-2">اسم المساق</th>
-              <th className="border p-2">الشعبة</th>
-              <th className="border p-2">س.م</th>
-              <th className="border p-2">الأيام</th>
-              <th className="border p-2">الوقت</th>
-              <th className="border p-2">القاعة / المبنى</th>
-              <th className="border p-2">مدرس المساق</th>
+            <tr>
+              <th>رقم المساق</th>
+              <th>اسم المساق</th>
+              <th>الشعبة</th>
+              <th>س.م</th>
+              <th>الأيام</th>
+              <th>الوقت</th>
+              <th>القاعة</th>
+              <th>المدرس</th>
             </tr>
           </thead>
           <tbody>
             {scheduleList.map((c, idx) => (
-              <tr key={idx} className="border-b">
-                <td className="border p-2 font-mono font-bold">{c.courseNumber}</td>
-                <td className="border p-2 font-bold">{c.courseName}</td>
-                <td className="border p-2 font-mono text-center">{c.section || '1'}</td>
-                <td className="border p-2 text-center">{c.creditHours || 3}</td>
-                <td className="border p-2">{c.days || '—'}</td>
-                <td className="border p-2 font-mono" dir="ltr">{c.time || '—'}</td>
-                <td className="border p-2">{c.room || '—'}</td>
-                <td className="border p-2">{c.instructor || 'هيئة تدريسية'}</td>
+              <tr key={idx}>
+                <td className="font-mono font-bold">{c.courseNumber}</td>
+                <td className="font-bold">{c.courseName}</td>
+                <td className="text-center">{c.section || '1'}</td>
+                <td className="text-center">{c.creditHours || 3}</td>
+                <td>{c.days || '—'}</td>
+                <td className="font-mono" dir="ltr">{c.time || '—'}</td>
+                <td>{c.room || '—'}</td>
+                <td>{c.instructor || 'هيئة التدريس'}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
 
-      {/* Header Metric Overview / Bento Banner */}
-      <div className="relative overflow-hidden rounded-xl bg-primary-container text-on-primary p-space-lg shadow-sm border border-secondary/20 no-print">
-        <div className="absolute -left-12 -bottom-16 w-64 h-64 rounded-full bg-secondary/15 blur-3xl pointer-events-none"></div>
-        <div className="absolute right-1/4 -top-12 w-48 h-48 rounded-full bg-tertiary-fixed/10 blur-2xl pointer-events-none"></div>
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-space-md">
-          {/* Titles & Meta */}
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-space-sm flex-wrap">
-              <span className="bg-secondary/20 text-secondary-container px-2.5 py-0.5 rounded-full font-label-sm text-label-sm font-bold flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-secondary-fixed"></span>
-                {data?.currentSemester || 'الفصل الدراسي الحالي'}
-              </span>
-              <span className="bg-surface-container-highest/20 text-tertiary-fixed px-2 py-0.5 rounded font-label-sm text-label-sm">
-                المساقات المسجلة رسمياً
-              </span>
-            </div>
-            <h1 className="font-headline-xl text-headline-xl text-on-primary tracking-tight">
-              الجدول الدراسي الأسبوعي
-            </h1>
-            <p className="font-body-md text-body-md text-on-primary-container max-w-2xl">
-              توزيع المحاضرات الأسبوعية الرسمية، المختبرات، ومعلومات القاعات المعتمدة لدى عمادة القبول والتسجيل.
-            </p>
-          </div>
-
-          {/* Action Buttons */}
-          <div className="flex items-center gap-2 shrink-0">
+      <PageHeader
+        title="الجدول الدراسي والامتحانات"
+        description="توزيع المحاضرات الأسبوعية، القاعات، ومواعيد الامتحانات المعتمدة من عمادة القبول والتسجيل."
+        badge={data?.currentSemester || 'الفصل الحالي'}
+        actions={
+          <>
             <button
-              className="flex items-center gap-1.5 bg-surface-container-lowest/10 hover:bg-surface-container-lowest/20 text-on-primary px-3 py-2 rounded-lg transition-all text-xs font-semibold cursor-pointer"
-              onClick={() => window.print()}
-              title="طباعة أو حفظ PDF"
+              onClick={() => fetchSchedule(true)}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
             >
-              <span className="material-symbols-outlined text-base">print</span>
-              <span className="hidden sm:inline">PDF</span>
+              <span className={`material-symbols-outlined text-[16px] ${refreshing ? 'animate-spin' : ''}`}>
+                refresh
+              </span>
+              <span>تحديث</span>
             </button>
             <button
-              className="flex items-center gap-1.5 bg-surface-container-lowest/10 hover:bg-surface-container-lowest/20 text-on-primary px-3 py-2 rounded-lg transition-all text-xs font-semibold cursor-pointer"
-              onClick={handleExportCsv}
-              title="تصدير Excel"
-            >
-              <span className="material-symbols-outlined text-base text-secondary-container">table_view</span>
-              <span className="hidden sm:inline">Excel</span>
-            </button>
-            <button
-              className="flex items-center gap-1.5 bg-secondary hover:bg-secondary/90 text-on-secondary px-3 py-2 rounded-lg transition-all text-xs font-semibold cursor-pointer"
               onClick={() => setShowExportModal(true)}
-              title="إضافة للتقويم"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 transition-colors cursor-pointer"
             >
-              <span className="material-symbols-outlined text-base">calendar_add_on</span>
-              <span className="hidden sm:inline">التقويم</span>
+              <span className="material-symbols-outlined text-[16px] text-teal-600">download</span>
+              <span>تصدير</span>
+            </button>
+            <button
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold text-white bg-primary hover:bg-primary-container transition-colors cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[16px]">print</span>
+              <span>طباعة PDF</span>
+            </button>
+          </>
+        }
+      />
+
+      {/* 3 Core Stats */}
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-4 no-print">
+        <StatCard
+          label="المساقات المسجلة"
+          value={courseCount}
+          suffix="مواد"
+          subtitle="مسجلة ومثبتة في الفصل الحالي"
+          icon="menu_book"
+          tone="primary"
+        />
+        <StatCard
+          label="إجمالي الساعات المعتمدة"
+          value={totalCreditHours}
+          suffix="ساعة"
+          subtitle="العبء الفصلي الحالي"
+          icon="timelapse"
+          tone="teal"
+        />
+        <StatCard
+          label="الامتحانات المعلنة"
+          value={examsList.length}
+          suffix="امتحان"
+          subtitle="مستخرجة مباشرة من examschedule.jsp"
+          icon="event_note"
+          tone="default"
+        />
+      </section>
+
+      {/* Main Tab Switcher */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/80 self-start">
+          <button
+            onClick={() => setActiveTab('weekly')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              activeTab === 'weekly'
+                ? 'bg-white text-primary shadow-xs border border-slate-200/80'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[18px]">calendar_view_week</span>
+            <span>المحاضرات الأسبوعية ({courseCount})</span>
+          </button>
+          <button
+            onClick={() => setActiveTab('exams')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              activeTab === 'exams'
+                ? 'bg-white text-primary shadow-xs border border-slate-200/80'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[18px]">edit_calendar</span>
+            <span>جدول الامتحانات ({examsList.length})</span>
+          </button>
+        </div>
+
+        {activeTab === 'weekly' && (
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200/80 self-start sm:self-auto">
+            <button
+              onClick={() => setViewMode('grid')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                viewMode === 'grid'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[16px]">grid_view</span>
+              <span>الشبكة</span>
+            </button>
+            <button
+              onClick={() => setViewMode('list')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                viewMode === 'list'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[16px]">format_list_bulleted</span>
+              <span>القائمة</span>
             </button>
           </div>
-        </div>
-
-        {/* Quick Stats Bento Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-space-sm mt-space-lg pt-space-md bg-surface-container-lowest/5 rounded-lg p-space-sm border border-surface-container-lowest/10">
-          <div className="flex items-center gap-space-sm p-space-xs">
-            <div className="w-10 h-10 rounded-lg bg-surface-container-lowest/10 flex items-center justify-center text-secondary-fixed">
-              <span className="material-symbols-outlined text-xl">menu_book</span>
-            </div>
-            <div className="flex flex-col">
-              <span className="font-label-sm text-label-sm text-on-primary-container">عدد المساقات</span>
-              <span className="font-headline-md text-headline-md font-bold text-on-primary">
-                {courseCount} مواد
-              </span>
-            </div>
-          </div>
-          <div className="flex items-center gap-space-sm p-space-xs">
-            <div className="w-10 h-10 rounded-lg bg-surface-container-lowest/10 flex items-center justify-center text-primary-fixed">
-              <span className="material-symbols-outlined text-xl">timelapse</span>
-            </div>
-            <div className="flex flex-col">
-              <span className="font-label-sm text-label-sm text-on-primary-container">الساعات المسجلة</span>
-              <span className="font-headline-md text-headline-md font-bold text-on-primary">
-                {totalCreditHours} ساعة
-              </span>
-            </div>
-          </div>
-          <div className="flex items-center gap-space-sm p-space-xs">
-            <div className="w-10 h-10 rounded-lg bg-surface-container-lowest/10 flex items-center justify-center text-secondary-fixed">
-              <span className="material-symbols-outlined text-xl">verified</span>
-            </div>
-            <div className="flex flex-col">
-              <span className="font-label-sm text-label-sm text-on-primary-container">حالة التسجيل</span>
-              <span className="font-headline-sm text-headline-sm font-bold text-secondary-fixed">
-                مثبت ومعتمد
-              </span>
-            </div>
-          </div>
-        </div>
+        )}
       </div>
 
-      {/* View Switcher Controls */}
-      <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-sm flex flex-col sm:flex-row items-center justify-between gap-space-md border border-surface-container-high/40">
-        <div className="flex items-center gap-2">
-          <span className="w-8 h-8 rounded-lg bg-surface-container-high text-primary flex items-center justify-center">
-            <span className="material-symbols-outlined text-lg">calendar_month</span>
-          </span>
-          <div>
-            <h2 className="font-headline-sm text-sm sm:text-base font-bold text-primary">
-              الجدول الأكاديمي المعتمد
-            </h2>
-            <span className="text-xs text-on-surface-variant font-label-sm">
-              {courseCount} مساقات مسجلة • {totalCreditHours} ساعة معتمدة
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1 bg-surface-container-low p-1 rounded-lg border border-surface-container-high/40">
-          <button
-            onClick={() => setViewMode('grid')}
-            className={`flex items-center gap-1 px-3 py-1 rounded text-xs font-label-md transition-all cursor-pointer ${
-              viewMode === 'grid'
-                ? 'bg-surface-container-lowest text-primary font-bold shadow-sm'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-          >
-            <span className="material-symbols-outlined text-sm">grid_view</span>
-            <span>الشبكة الأسبوعية</span>
-          </button>
-          <button
-            onClick={() => setViewMode('list')}
-            className={`flex items-center gap-1 px-3 py-1 rounded text-xs font-label-md transition-all cursor-pointer ${
-              viewMode === 'list'
-                ? 'bg-surface-container-lowest text-primary font-bold shadow-sm'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-          >
-            <span className="material-symbols-outlined text-sm">format_list_bulleted</span>
-            <span>القائمة التفصيلية</span>
-          </button>
-        </div>
-      </div>
-
-      {/* VIEW 1: Grid Timetable View */}
-      {viewMode === 'grid' && (
-            <div className="flex flex-col bg-surface-container-lowest rounded-xl shadow-sm overflow-hidden border border-surface-container-high/40">
+      {/* TAB 1: Weekly Schedule */}
+      {activeTab === 'weekly' && (
+        <>
+          {viewMode === 'grid' ? (
+            <SectionCard noPadding className="no-print">
               <div className="overflow-x-auto">
-                <div className="min-w-[920px]">
-                  {/* Days Header */}
-                  <div className="grid grid-cols-6 bg-surface-container-low text-on-surface text-center font-headline-sm text-headline-sm py-3 px-space-sm border-b border-surface-container-high/40">
-                    <div className="flex items-center justify-center text-on-surface-variant font-label-md text-label-md">
-                      <span className="material-symbols-outlined text-sm ml-1">schedule</span>
-                      اليوم / الفترة
-                    </div>
-                    <div className="flex flex-col items-center">
-                      <span>الأحد</span>
-                      <span className="font-label-sm text-label-sm text-secondary font-medium">أ / ح</span>
-                    </div>
-                    <div className="flex flex-col items-center">
-                      <span>الإثنين</span>
-                      <span className="font-label-sm text-label-sm text-on-surface-variant font-medium">ن</span>
-                    </div>
-                    <div className="flex flex-col items-center">
-                      <span>الثلاثاء</span>
-                      <span className="font-label-sm text-label-sm text-secondary font-medium">ث</span>
-                    </div>
-                    <div className="flex flex-col items-center">
-                      <span>الأربعاء</span>
-                      <span className="font-label-sm text-label-sm text-on-surface-variant font-medium">ر</span>
-                    </div>
-                    <div className="flex flex-col items-center">
-                      <span>الخميس</span>
-                      <span className="font-label-sm text-label-sm text-secondary font-medium">خ</span>
-                    </div>
-                  </div>
+                <div className="min-w-[820px] grid grid-cols-5 divide-x divide-x-reverse divide-slate-200/80">
+                  {WEEKDAYS.map((day) => {
+                    const dayCourses = scheduleList.filter((c) => doesMeetOn(c, day.key));
+                    return (
+                      <div key={day.key} className="flex flex-col min-h-[360px]">
+                        <div className="px-4 py-3 bg-slate-50 border-b border-slate-200/80 flex items-center justify-between">
+                          <span className="text-xs font-bold text-slate-900">{day.label}</span>
+                          <span className="text-[11px] font-medium text-slate-400">{day.code}</span>
+                        </div>
 
-                  {/* Dynamic Day Grid Columns */}
-                  <div className="grid grid-cols-6 p-2 gap-2 min-h-[380px] text-sm">
-                    {/* Time Column Labels */}
-                    <div className="flex flex-col gap-2 justify-around bg-surface-container-low/50 rounded-lg p-2 text-center text-xs font-label-sm text-on-surface-variant">
-                      <div className="p-2 rounded bg-surface-container-lowest shadow-sm">
-                        <span className="font-bold text-primary block">الفترة الصباحية</span>
-                        <span>08:30 - 11:30</span>
-                      </div>
-                      <div className="p-2 rounded bg-surface-container-lowest shadow-sm">
-                        <span className="font-bold text-primary block">فترة الظهيرة</span>
-                        <span>11:30 - 02:30</span>
-                      </div>
-                    </div>
-
-                    {/* 5 Days Columns: Sunday to Thursday */}
-                    {(['sun', 'mon', 'tue', 'wed', 'thu'] as const).map((dayKey) => {
-                      const dayCourses = scheduleList.filter((c) => doesMeetOn(c, dayKey));
-
-                      return (
-                        <div
-                          key={dayKey}
-                          className="flex flex-col gap-2 p-1 bg-surface-container-low/20 rounded-lg min-h-[340px]"
-                        >
+                        <div className="p-2.5 flex-1 flex flex-col gap-2.5 bg-slate-50/30">
                           {dayCourses.length > 0 ? (
                             dayCourses.map((c, i) => (
                               <div
                                 key={c.courseNumber || i}
-                                className="relative bg-surface-container-lowest hover:bg-surface-container-low text-on-surface rounded-lg p-2.5 shadow-sm border border-surface-container-high/60 flex flex-col justify-between transition-all group"
+                                className="bg-white rounded-xl border border-slate-200/90 p-3 space-y-2 hover:border-primary/40 transition-colors"
                               >
-                                <div className="absolute right-0 top-0 bottom-0 w-1 bg-secondary rounded-r-lg"></div>
-                                <div>
-                                  <div className="flex items-center justify-between text-[11px] font-mono font-bold text-primary">
-                                    <span>{c.courseNumber}</span>
-                                    <span className="bg-surface-container px-1 rounded text-on-surface-variant">
-                                      ش{c.section || '1'}
-                                    </span>
-                                  </div>
-                                  <h4 className="font-bold text-xs text-primary leading-tight mt-1 line-clamp-2">
-                                    {c.courseName}
-                                  </h4>
+                                <div className="flex items-center justify-between text-[11px]">
+                                  <span className="font-mono tabular-nums font-semibold text-slate-500" dir="ltr">
+                                    {c.courseNumber}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                                    ش{c.section || '1'}
+                                  </span>
                                 </div>
-                                <div className="mt-2 pt-1 border-t border-surface-container-high/40 text-[11px] text-on-surface-variant flex flex-col gap-0.5">
-                                  <span className="flex items-center gap-1 font-semibold text-secondary" dir="ltr">
-                                    <span className="material-symbols-outlined text-[12px]">schedule</span>
-                                    {c.time || '—'}
-                                  </span>
-                                  <span className="flex items-center gap-1">
-                                    <span className="material-symbols-outlined text-[12px]">location_on</span>
-                                    {c.room || '—'}
-                                  </span>
+                                <h4 className="text-xs font-bold text-slate-900 leading-snug line-clamp-2">
+                                  {c.courseName}
+                                </h4>
+                                <div className="pt-2 border-t border-slate-100 space-y-1 text-[11px] text-slate-600">
+                                  <div className="flex items-center gap-1.5 font-mono tabular-nums font-semibold text-teal-700" dir="ltr">
+                                    <span className="material-symbols-outlined text-[14px]">schedule</span>
+                                    <span>{c.time || '—'}</span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="material-symbols-outlined text-[14px] text-slate-400">location_on</span>
+                                    <span className="truncate">{c.room || 'تُحدد لاحقاً'}</span>
+                                  </div>
                                   {c.instructor && (
-                                    <span className="flex items-center gap-1 text-[10px] text-primary font-medium truncate pt-0.5">
-                                      <span className="material-symbols-outlined text-[12px] text-secondary">person</span>
+                                    <div className="flex items-center gap-1.5 text-slate-500">
+                                      <span className="material-symbols-outlined text-[14px] text-slate-400">person</span>
                                       <span className="truncate">{c.instructor}</span>
-                                    </span>
+                                    </div>
                                   )}
                                 </div>
                               </div>
                             ))
                           ) : (
-                            <div className="h-full flex items-center justify-center text-xs text-on-surface-variant/40">
-                              <span>لا توجد محاضرات</span>
+                            <div className="flex-1 flex items-center justify-center text-xs text-slate-400 py-10">
+                              لا توجد محاضرات
                             </div>
                           )}
                         </div>
-                      );
-                    })}
-                  </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
-            </div>
-          )}
-
-          {/* VIEW 2: Detailed Course List View */}
-          {viewMode === 'list' && (
-            <div className="flex flex-col gap-space-md">
-              {scheduleList.length > 0 ? (
-                scheduleList.map((c, idx) => (
-                  <div
-                    key={c.courseNumber || idx}
-                    className="bg-surface-container-lowest rounded-xl p-space-md shadow-sm relative overflow-hidden flex flex-col lg:flex-row lg:items-center justify-between gap-space-md border border-surface-container-high/40"
-                  >
-                    <div className="absolute right-0 top-0 bottom-0 w-1.5 bg-primary"></div>
-                    <div className="flex items-start gap-space-md pr-space-xs">
-                      <div className="w-12 h-12 rounded-xl bg-primary-container text-on-primary flex items-center justify-center shrink-0">
-                        <span className="material-symbols-outlined text-2xl">menu_book</span>
-                      </div>
-                      <div className="flex flex-col">
-                        <div className="flex items-center gap-space-xs flex-wrap">
-                          <span className="font-label-sm text-label-sm bg-surface-container-high text-primary px-2 py-0.5 rounded font-mono font-bold">
+            </SectionCard>
+          ) : (
+            <SectionCard title="قائمة المساقات المسجلة" icon="format_list_bulleted" noPadding className="no-print">
+              {scheduleList.length === 0 ? (
+                <EmptyState icon="event_busy" title="لا توجد مساقات مسجلة في الفصل الحالي" />
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {scheduleList.map((c, idx) => (
+                    <div
+                      key={c.courseNumber || idx}
+                      className="p-4 sm:px-5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono tabular-nums text-xs font-bold text-primary bg-primary/10 px-2 py-0.5 rounded" dir="ltr">
                             {c.courseNumber}
                           </span>
-                          <span className="font-label-sm text-label-sm bg-surface-container text-on-surface-variant px-2 py-0.5 rounded">
-                            الشعبة: {c.section || '1'}
-                          </span>
-                          <span className="font-label-sm text-label-sm bg-surface-container-highest text-primary font-bold px-2 py-0.5 rounded">
-                            {c.creditHours || 3} ساعات معتمدة
-                          </span>
+                          <StatusBadge variant="neutral">شعبة {c.section || '1'}</StatusBadge>
+                          <StatusBadge variant="info">{c.creditHours || 3} س.م</StatusBadge>
                         </div>
-                        <h3 className="font-headline-md text-headline-md text-primary mt-1">
-                          {c.courseName}
-                        </h3>
-                        <p className="font-body-sm text-body-sm text-on-surface-variant mt-1 flex items-center gap-1.5 flex-wrap">
-                          <span className="material-symbols-outlined text-sm text-secondary">person</span>
-                          <span className="font-medium text-primary">{c.instructor || 'هيئة التدريس • جامعة مؤتة'}</span>
+                        <h3 className="text-sm font-bold text-slate-900">{c.courseName}</h3>
+                        <p className="text-xs text-slate-500 inline-flex items-center gap-1.5">
+                          <span className="material-symbols-outlined text-[15px] text-slate-400">person</span>
+                          <span>{c.instructor || 'هيئة التدريس'}</span>
                         </p>
                       </div>
-                    </div>
 
-                    <div className="flex items-center gap-space-lg flex-wrap self-stretch lg:self-auto justify-between lg:justify-end border-t lg:border-t-0 pt-space-sm lg:pt-0 border-surface-container-high/60">
-                      <div className="flex flex-col text-right">
-                        <span className="font-label-sm text-label-sm text-on-surface-variant">الأيام والتوقيت</span>
-                        <span className="font-label-md text-label-md font-bold text-primary" dir="ltr">
-                          {c.days ? `[${c.days}] ` : ''}{c.time || '—'}
-                        </span>
-                      </div>
-                      <div className="flex flex-col text-right">
-                        <span className="font-label-sm text-label-sm text-on-surface-variant">القاعة والمبنى</span>
-                        <span className="font-label-md text-label-md font-bold text-secondary flex items-center gap-1">
-                          <span className="material-symbols-outlined text-base">location_on</span>
-                          {c.room || 'تحدد لاحقاً'}
-                        </span>
+                      <div className="flex items-center gap-6 flex-wrap text-xs pt-2 md:pt-0 border-t md:border-t-0 border-slate-100 shrink-0">
+                        <div>
+                          <span className="text-[11px] text-slate-400 block">الأيام والتوقيت</span>
+                          <span className="font-bold text-slate-800">{c.days || '—'}</span>
+                          <span className="font-mono tabular-nums text-teal-700 font-semibold mr-2" dir="ltr">
+                            {c.time || '—'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[11px] text-slate-400 block">القاعة</span>
+                          <span className="font-semibold text-slate-800 inline-flex items-center gap-1">
+                            <span className="material-symbols-outlined text-[15px] text-slate-400">location_on</span>
+                            {c.room || 'تُحدد لاحقاً'}
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))
-              ) : (
-                <div className="bg-surface-container-lowest p-8 rounded-xl text-center text-on-surface-variant border border-surface-container-high/40">
-                  لا توجد مساقات مسجلة في الفصل الحالي.
+                  ))}
                 </div>
               )}
-            </div>
+            </SectionCard>
           )}
+        </>
+      )}
 
-      {/* Export Modal matching Page2.html */}
-      {showExportModal && (
-        <div className="fixed inset-0 z-50 bg-primary/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-surface-container-lowest max-w-md w-full rounded-2xl shadow-xl p-space-lg flex flex-col gap-space-md border border-surface-container-high/60 animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-space-sm">
-                <div className="w-10 h-10 rounded-lg bg-secondary-container text-on-secondary-container flex items-center justify-center">
-                  <span className="material-symbols-outlined">event_available</span>
-                </div>
-                <h3 className="font-headline-md text-headline-md text-primary font-bold">تصدير الجدول الدراسي</h3>
+      {/* TAB 2: Exam Schedule */}
+      {activeTab === 'exams' && (
+        <SectionCard
+          title="جدول الامتحانات المعتمدة"
+          subtitle="المواعيد والقاعات الرسمية الصادرة عن وحدة القبول والتسجيل"
+          icon="edit_calendar"
+          noPadding
+        >
+          {examsList.length === 0 ? (
+            <EmptyState
+              icon="event_available"
+              title="لا توجد امتحانات معلنة حالياً"
+              description="ستظهر مواعيد وقاعات الامتحانات النصفية والنهائية هنا فور إعلانها على بوابة الجامعة."
+            />
+          ) : (
+            <>
+              {/* Mobile cards */}
+              <div className="sm:hidden divide-y divide-slate-100">
+                {examsList.map((exam, idx) => (
+                  <div key={`${exam.courseNumber}-${idx}`} className="p-4 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold text-slate-900">{exam.courseName}</p>
+                        <div className="flex items-center gap-2 mt-1">
+                          <span className="text-[11px] font-mono tabular-nums bg-slate-100 px-1.5 py-0.5 rounded text-slate-700" dir="ltr">
+                            {exam.courseNumber}
+                          </span>
+                          <span className="text-[11px] text-slate-500">شعبة {exam.section || '1'}</span>
+                        </div>
+                      </div>
+                      <StatusBadge variant="primary">{exam.examType}</StatusBadge>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-xs text-slate-600">
+                      <div>
+                        <span className="text-[11px] text-slate-400 block">التاريخ واليوم</span>
+                        <span className="font-semibold text-slate-800">{exam.examDay} • </span>
+                        <span className="font-mono tabular-nums" dir="ltr">{exam.examDate}</span>
+                      </div>
+                      <div>
+                        <span className="text-[11px] text-slate-400 block">الوقت</span>
+                        <span className="font-mono tabular-nums font-semibold text-teal-700" dir="ltr">
+                          {exam.examTime}
+                        </span>
+                      </div>
+                      <div className="col-span-2">
+                        <span className="text-[11px] text-slate-400 block">القاعة والموقع</span>
+                        <span className="font-semibold text-slate-800">{exam.room}</span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
+
+              {/* Desktop table */}
+              <div className="hidden sm:block overflow-x-auto">
+                <table className="w-full text-right border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-semibold text-slate-500">
+                      <th className="py-3 px-5">المساق</th>
+                      <th className="py-3 px-4 text-center">الشعبة</th>
+                      <th className="py-3 px-4">التاريخ واليوم</th>
+                      <th className="py-3 px-4">وقت الامتحان</th>
+                      <th className="py-3 px-4">القاعة والموقع</th>
+                      <th className="py-3 px-5 text-center">النوع</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {examsList.map((exam, idx) => (
+                      <tr key={`${exam.courseNumber}-${idx}`} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3.5 px-5">
+                          <p className="font-bold text-slate-900">{exam.courseName}</p>
+                          <p className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5" dir="ltr">
+                            {exam.courseNumber}
+                          </p>
+                        </td>
+                        <td className="py-3.5 px-4 text-center font-mono tabular-nums font-semibold text-slate-700">
+                          {exam.section || '1'}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span className="font-semibold text-slate-900 block">{exam.examDay}</span>
+                          <span className="text-[11px] font-mono tabular-nums text-slate-500" dir="ltr">
+                            {exam.examDate}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 font-mono tabular-nums font-semibold text-teal-700" dir="ltr">
+                          {exam.examTime}
+                        </td>
+                        <td className="py-3.5 px-4 font-medium text-slate-800">{exam.room}</td>
+                        <td className="py-3.5 px-5 text-center">
+                          <StatusBadge variant="primary">{exam.examType}</StatusBadge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </SectionCard>
+      )}
+
+      {/* Export Modal */}
+      {showExportModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 no-print"
+        >
+          <div className="bg-white max-w-md w-full rounded-2xl border border-slate-200 shadow-xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">تصدير الجدول الدراسي</h3>
               <button
                 onClick={() => setShowExportModal(false)}
-                className="p-1 rounded-lg text-on-surface-variant hover:bg-surface-container-high cursor-pointer"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
-                <span className="material-symbols-outlined">close</span>
+                <span className="material-symbols-outlined text-[20px]">close</span>
               </button>
             </div>
-            <p className="font-body-md text-body-md text-on-surface-variant">
-              اختر وسيلة التصدير المناسبة لإضافة مواعيد محاضراتك وقاعاتها الأسبوعية إلى تقويم هاتفك تلقائياً:
+            <p className="text-xs text-slate-500 leading-relaxed">
+              اختر الصيغة المناسبة لتحميل جدولك الأسبوعي أو إضافته إلى تطبيق التقويم.
             </p>
-            <div className="flex flex-col gap-2">
+            <div className="space-y-2">
               <button
                 onClick={handleExportCsv}
-                className="w-full flex items-center justify-between p-space-sm rounded-xl bg-surface-container-low hover:bg-surface-container transition-colors text-right cursor-pointer"
+                className="w-full flex items-center justify-between p-3.5 rounded-xl border border-slate-200 hover:border-primary/40 hover:bg-slate-50 transition-colors text-right cursor-pointer"
               >
-                <div className="flex items-center gap-space-sm">
-                  <span className="material-symbols-outlined text-secondary">table_view</span>
-                  <div className="flex flex-col">
-                    <span className="font-headline-sm text-headline-sm text-on-surface">ملف إكسل (Microsoft Excel / CSV)</span>
-                    <span className="font-label-sm text-label-sm text-on-surface-variant">تحميل جدول الشعب والقاعات والمواعيد كجدول بيانات</span>
+                <div className="flex items-center gap-3">
+                  <span className="material-symbols-outlined text-teal-600">table_view</span>
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">ملف Excel / CSV</p>
+                    <p className="text-[11px] text-slate-500">تحميل جدول الشعب والقاعات والأوقات</p>
                   </div>
                 </div>
-                <span className="material-symbols-outlined text-on-surface-variant">download</span>
+                <span className="material-symbols-outlined text-slate-400 text-[18px]">download</span>
               </button>
+
               <button
                 onClick={triggerDownloadICal}
-                className="w-full flex items-center justify-between p-space-sm rounded-xl bg-surface-container-low hover:bg-surface-container transition-colors text-right cursor-pointer"
+                className="w-full flex items-center justify-between p-3.5 rounded-xl border border-slate-200 hover:border-primary/40 hover:bg-slate-50 transition-colors text-right cursor-pointer"
               >
-                <div className="flex items-center gap-space-sm">
-                  <span className="material-symbols-outlined text-secondary">file_download</span>
-                  <div className="flex flex-col">
-                    <span className="font-headline-sm text-headline-sm text-on-surface">Apple Calendar & Outlook (.ics)</span>
-                    <span className="font-label-sm text-label-sm text-on-surface-variant">ملف متكامل يدعم المنبهات الذكية وتحديد القاعات</span>
+                <div className="flex items-center gap-3">
+                  <span className="material-symbols-outlined text-primary">calendar_add_on</span>
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">ملف تقويم (.ics)</p>
+                    <p className="text-[11px] text-slate-500">متوافق مع Apple Calendar و Outlook و Google</p>
                   </div>
                 </div>
-                <span className="material-symbols-outlined text-on-surface-variant">download</span>
-              </button>
-              <a
-                href="https://calendar.google.com"
-                target="_blank"
-                rel="noreferrer"
-                className="w-full flex items-center justify-between p-space-sm rounded-xl bg-surface-container-low hover:bg-surface-container transition-colors text-right cursor-pointer"
-              >
-                <div className="flex items-center gap-space-sm">
-                  <span className="material-symbols-outlined text-primary">event</span>
-                  <div className="flex flex-col">
-                    <span className="font-headline-sm text-headline-sm text-on-surface">تقويم جوجل (Google Calendar)</span>
-                    <span className="font-label-sm text-label-sm text-on-surface-variant">ربط مباشر مع حساب Gmail الجامعي</span>
-                  </div>
-                </div>
-                <span className="material-symbols-outlined text-on-surface-variant">open_in_new</span>
-              </a>
-            </div>
-            <div className="flex justify-end pt-space-xs">
-              <button
-                onClick={() => setShowExportModal(false)}
-                className="px-space-md py-2 rounded-lg bg-surface-container-high text-on-surface font-label-md text-label-md cursor-pointer hover:bg-surface-variant transition-colors"
-              >
-                إغلاق
+                <span className="material-symbols-outlined text-slate-400 text-[18px]">download</span>
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* تذييل الطباعة الرسمي للجامعة */}
       <PrintFooter />
     </div>
   );

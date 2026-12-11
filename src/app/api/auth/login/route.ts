@@ -17,9 +17,9 @@ export async function POST(req: NextRequest) {
 
     const { studentId, password, captchaInput } = parseResult.data;
 
-    // استخراج الكوكيز والـ CSRF من الجلسة المشفرة مباشرة
-    const cookiesToUse = session.tempCookies || parseResult.data.tempCookies;
-    const csrfToUse = session.csrfToken || parseResult.data.csrfToken || '';
+    // استخراج الكوكيز والـ CSRF من الجلسة المشفرة حصراً (لا تُقبل من جسم الطلب)
+    const cookiesToUse = session.tempCookies;
+    const csrfToUse = session.csrfToken || '';
 
     if (!cookiesToUse) {
       return NextResponse.json(
@@ -50,8 +50,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // مسح الكاش بالكامل عند كل تسجيل دخول جديد لمنع تسرب بيانات الطالب السابق
-    ServerCache.clearAll();
+    // مسح كاش الطالب الحالي (والسابق في نفس المتصفح إن وُجد) فقط دون المساس بباقي المستخدمين
+    if (session.studentId) {
+      ServerCache.invalidateSession(session.studentId);
+    }
+    ServerCache.invalidateSession(studentId);
 
     // حفظ الجلسة مشفرة في iron-session (httpOnly Cookie)
     session.isLoggedIn = true;

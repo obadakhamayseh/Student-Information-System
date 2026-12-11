@@ -5,6 +5,7 @@
  */
 
 import { StudyPlanData, PlanCourse } from '@/lib/schemas/plan.schema';
+import type { AdvisingFullData } from '@/lib/schemas/advising.schema';
 import {
   RoadmapSemester,
   PlannedCourseItem,
@@ -114,6 +115,7 @@ export interface CustomPlanValidationResult {
   passCount: number;
   warningCount: number;
   errorCount: number;
+  advisingIntegrated?: boolean;
 }
 
 const normalizeCode = (c: string) => c.replace(/\D/g, '').trim();
@@ -123,10 +125,24 @@ const normalizeCode = (c: string) => c.replace(/\D/g, '').trim();
  */
 export function validateCustomPlan(
   planData: StudyPlanData,
-  futureSemesters: RoadmapSemester[]
+  futureSemesters: RoadmapSemester[],
+  advisingData?: AdvisingFullData | null
 ): CustomPlanValidationResult {
   const checks: PlanAuditCheck[] = [];
   const suggestions: PlanSuggestion[] = [];
+
+  const hasAdvising = Boolean(
+    advisingData &&
+      advisingData.connected &&
+      ((advisingData.recommendedCourses?.length ?? 0) > 0 ||
+        (advisingData.graph?.nodes?.length ?? 0) > 0)
+  );
+  const advisingNodeMap = new Map(
+    (advisingData?.graph?.nodes || []).map((n) => [normalizeCode(n.courseNumber), n])
+  );
+  const advisingRecMap = new Map(
+    (advisingData?.recommendedCourses || []).map((c) => [normalizeCode(c.courseNumber), c])
+  );
 
   const allCourses = planData.courses || [];
 
@@ -191,15 +207,19 @@ export function validateCustomPlan(
 
     semCourses.forEach((course) => {
       const code = normalizeCode(course.courseNumber);
-      const prereqCode = getOfficialPrerequisiteCode(code);
-      const isCoreq = isCourseCorequisite(code);
+      const catalogPrereq = getOfficialPrerequisiteCode(code);
+      const graphPrereqs = advisingNodeMap.get(code)?.prerequisites || [];
+      const prereqCode = catalogPrereq || graphPrereqs[0];
+      const isCoreq =
+        isCourseCorequisite(code) || Boolean(advisingRecMap.get(code)?.linkedLabOf);
 
       if (prereqCode) {
         const normPrereq = normalizeCode(prereqCode);
         const isMetEarlier = rollingCompletedCodes.has(normPrereq);
         const isMetSameTerm = isCoreq && semCourseCodes.has(normPrereq);
         const prereqEntry = getOfficialCourse(normPrereq);
-        const prereqName = prereqEntry?.courseName || prereqCode;
+        const graphPrereqNode = advisingNodeMap.get(normPrereq);
+        const prereqName = prereqEntry?.courseName || graphPrereqNode?.courseName || prereqCode;
         const isMet = isMetEarlier || isMetSameTerm;
 
         const isOfficiallyCompleted = officiallyCompletedCodes.has(normPrereq);
@@ -350,6 +370,55 @@ export function validateCustomPlan(
       status: 'pass',
       message: `يوجد ${pendingCourses.length} مقررات قادمة تعتمد على مواد قيد الدراسة حالياً؛ وتُعتمد رسمياً فور صدور علاماتها النهائية وتحديث حالتها إلى "منجز" في موقع الجامعة.`,
     });
+  }
+
+  // 2.5 فحص التوافق مع أولويات نظام الإرشاد الأكاديمي للكلية (عند توفره)
+  if (hasAdvising && totalFutureCount > 1) {
+    const delayedHighPriority = (advisingData?.recommendedCourses || []).filter((rec) => {
+      if (rec.priorityScore < 25) return false;
+      const loc = scheduledCourseMap.get(normalizeCode(rec.courseNumber));
+      return loc !== undefined && loc.semIndex > 0;
+    });
+
+    if (delayedHighPriority.length > 0) {
+      delayedHighPriority.forEach((rec) => {
+        const loc = scheduledCourseMap.get(normalizeCode(rec.courseNumber))!;
+        checks.push({
+          id: `advising_priority_delay_${rec.courseNumber}`,
+          title: `تأخير مادة عالية الأولوية: ${rec.courseName}`,
+          category: 'academic_balance',
+          status: 'warning',
+          message: `حصلت (${rec.courseName}) على أولوية #${rec.rank} (${rec.priorityScore} نقطة) في نظام الإرشاد الأكاديمي، ويُفضّل تسجيلها في ${actualFutureSemesters[0].semesterName}.`,
+          affectedCourses: [rec.courseNumber],
+          affectedSemesterIndex: loc.semIndex,
+        });
+
+        suggestions.push({
+          id: `sug_advising_priority_${rec.courseNumber}`,
+          type: 'balance_recommendation',
+          severity: 'warning',
+          title: `تقديم مادة الأولوية #${rec.rank}: ${rec.courseName}`,
+          description: `تفتح ${rec.unlocksCount} مادة واجتازها ${rec.peerPassPct}% من الدفعة. انقلها للفصل القادم مباشرة (${actualFutureSemesters[0].semesterName}).`,
+          actionText: 'تقديم للفصل القادم',
+          suggestedAction: {
+            type: 'move_course',
+            courseNumber: rec.courseNumber,
+            fromSemesterIndex: loc.semIndex,
+            toSemesterIndex: 0,
+            fromSemesterId: actualFutureSemesters[loc.semIndex]?.id,
+            toSemesterId: actualFutureSemesters[0]?.id,
+          },
+        });
+      });
+    } else {
+      checks.push({
+        id: 'advising_priority_ok',
+        title: 'تطابق تام مع أولويات الإرشاد الأكاديمي',
+        category: 'academic_balance',
+        status: 'pass',
+        message: 'المواد الأعلى أولوية في نظام الإرشاد الإلكتروني مجدولة في الفصل القادم مباشرة لفتح مسارك الأكاديمي.',
+      });
+    }
   }
 
   // 3. فحص مشاريع التخرج (Project 1 & Project 2 Sequencing)
@@ -672,5 +741,6 @@ export function validateCustomPlan(
     passCount,
     warningCount,
     errorCount,
+    advisingIntegrated: hasAdvising,
   };
 }

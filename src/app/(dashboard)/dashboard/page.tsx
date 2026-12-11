@@ -4,6 +4,12 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { DashboardData } from '@/lib/schemas/student.schema';
+import type { AdvisingRecommendedCourse } from '@/lib/schemas/advising.schema';
+import { PageHeader } from '@/components/ui/page-header';
+import { StatCard } from '@/components/ui/stat-card';
+import { SectionCard } from '@/components/ui/section-card';
+import { StatusBadge } from '@/components/ui/status-badge';
+import { PageSkeleton, ErrorState, EmptyState } from '@/components/ui/state-views';
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -11,8 +17,11 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [syncStatusText, setSyncStatusText] = useState<string>('تحديث المطابقة اللحظية');
-  const [currentDateString, setCurrentDateString] = useState<string>('جارٍ التحميل...');
+  const [currentDateString, setCurrentDateString] = useState<string>('');
+  const [advisingPreview, setAdvisingPreview] = useState<{
+    connected: boolean;
+    topCourses: AdvisingRecommendedCourse[];
+  }>({ connected: false, topCourses: [] });
 
   const fetchDashboard = async (isManualRefresh = false) => {
     if (isManualRefresh) setRefreshing(true);
@@ -44,9 +53,21 @@ export default function DashboardPage() {
 
   useEffect(() => {
     fetchDashboard();
+    fetch('/api/advising?sections=false', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (json?.connected && Array.isArray(json.recommendedCourses)) {
+          setAdvisingPreview({
+            connected: true,
+            topCourses: json.recommendedCourses.slice(0, 3),
+          });
+        }
+      })
+      .catch(() => {
+        // non-blocking optional preview
+      });
     try {
-      const now = new Date();
-      const formatted = now.toLocaleDateString('ar-JO', {
+      const formatted = new Date().toLocaleDateString('ar-JO', {
         weekday: 'long',
         day: 'numeric',
         month: 'long',
@@ -54,53 +75,21 @@ export default function DashboardPage() {
       });
       setCurrentDateString(formatted);
     } catch {
-      setCurrentDateString('اليوم');
+      setCurrentDateString('');
     }
   }, []);
 
-  const handleManualSync = async () => {
-    setRefreshing(true);
-    setSyncStatusText('جارٍ المطابقة...');
-    await fetchDashboard(true);
-    setSyncStatusText('تم التحديث بنجاح');
-    setTimeout(() => {
-      setSyncStatusText('تحديث المطابقة اللحظية');
-    }, 1500);
-  };
-
   if (loading) {
-    return (
-      <div className="flex flex-col w-full gap-space-lg animate-pulse">
-        <div className="h-32 bg-surface-container-low rounded-xl" />
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-space-md">
-          {[1, 2, 3, 4, 5].map((i) => (
-            <div key={i} className="h-36 bg-surface-container-low rounded-xl" />
-          ))}
-        </div>
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-space-lg">
-          <div className="lg:col-span-8 h-80 bg-surface-container-low rounded-xl" />
-          <div className="lg:col-span-4 h-80 bg-surface-container-low rounded-xl" />
-        </div>
-      </div>
-    );
+    return <PageSkeleton cards={4} />;
   }
 
   if (error && !data) {
     return (
-      <div className="max-w-xl mx-auto pt-16 text-center">
-        <div className="bg-error-container/20 border border-error/30 rounded-2xl p-6 text-on-surface">
-          <span className="material-symbols-outlined text-4xl text-error mb-3">error</span>
-          <h2 className="text-lg font-bold text-primary mb-2">تعذر جلب البيانات</h2>
-          <p className="text-xs text-on-surface-variant mb-6">{error}</p>
-          <button
-            onClick={() => fetchDashboard(true)}
-            className="px-4 py-2 bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-2 cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-base">refresh</span>
-            <span>إعادة المحاولة</span>
-          </button>
-        </div>
-      </div>
+      <ErrorState
+        title="تعذر تحميل لوحة التحكم"
+        message={error}
+        onRetry={() => fetchDashboard(true)}
+      />
     );
   }
 
@@ -132,413 +121,382 @@ export default function DashboardPage() {
     ? 'مقبول'
     : '—';
 
-  const semGpaNum = parseFloat(data?.semesterGpa || '0');
-  const semRating = isOutOf100
-    ? semGpaNum >= 84
-      ? 'ممتاز'
-      : semGpaNum >= 76
-      ? 'جيد جداً'
-      : semGpaNum >= 68
-      ? 'جيد'
-      : semGpaNum >= 60
-      ? 'مقبول'
-      : '—'
-    : semGpaNum >= 3.65
-    ? 'ممتاز'
-    : semGpaNum >= 3.0
-    ? 'جيد جداً'
-    : semGpaNum >= 2.5
-    ? 'جيد'
-    : semGpaNum >= 2.0
-    ? 'مقبول'
-    : '—';
+  const hasDueBalance = Boolean(data?.financialBalance?.includes('-'));
+  const firstName = data?.studentName?.split(' ')[0] || 'طالب';
 
   return (
-    <div className="flex flex-col w-full">
-      {/* Top Greeting */}
-      <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-space-lg bg-surface-container-lowest p-space-lg rounded-xl shadow-sm border border-surface-container-high/40">
-        <div className="flex flex-col gap-1">
-          <h2 className="font-headline-xl text-headline-xl text-primary font-bold tracking-tight">
-            مرحباً، {data?.studentName?.split(' ')[0] || 'طالب'} 👋
-          </h2>
-          <p className="text-sm text-on-surface-variant flex items-center gap-2 flex-wrap">
-            <span className="material-symbols-outlined text-base">today</span>
-            <span>{currentDateString}</span>
-            <span>•</span>
-            <span>{data?.college || 'جامعة مؤتة'}</span>
-          </p>
-        </div>
+    <div className="space-y-6">
+      <PageHeader
+        title={`مرحباً، ${firstName}`}
+        description={[currentDateString, data?.college, data?.major].filter(Boolean).join(' • ')}
+        badge={data?.currentSemester || 'الفصل الحالي'}
+        actions={
+          <>
+            <button
+              onClick={() => fetchDashboard(true)}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <span
+                className={`material-symbols-outlined text-[16px] ${
+                  refreshing ? 'animate-spin' : ''
+                }`}
+              >
+                refresh
+              </span>
+              <span>{refreshing ? 'جارٍ التحديث...' : 'تحديث'}</span>
+            </button>
+            <Link
+              href="/roadmap"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-primary hover:bg-primary-container transition-colors"
+            >
+              <span className="material-symbols-outlined text-[16px]">alt_route</span>
+              <span>خريطة التخرج</span>
+            </Link>
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-2">
-          <Link
-            href="/roadmap"
-            className="bg-primary hover:bg-primary/90 text-on-primary px-4 py-2 rounded-lg flex items-center gap-2 transition-all shadow-sm font-semibold text-sm"
-          >
-            <span className="material-symbols-outlined text-lg">alt_route</span>
-            <span>خريطة التخرج</span>
-          </Link>
-          <button
-            className="p-2 rounded-lg bg-surface-container-low hover:bg-surface-container-high text-on-surface-variant hover:text-primary transition-colors disabled:opacity-60 cursor-pointer"
-            onClick={handleManualSync}
-            disabled={refreshing}
-            title="تحديث البيانات"
-          >
-            <span className={`material-symbols-outlined text-xl ${refreshing ? 'animate-spin' : ''}`}>refresh</span>
-          </button>
-        </div>
+      {/* 4 Core KPI Cards */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <StatCard
+          label="المعدل التراكمي (CGPA)"
+          value={data?.cumulativeGpa || '0.00'}
+          suffix={`/ ${isOutOf100 ? '100' : '4.00'}`}
+          subtitle={`المعدل الفصلي: ${data?.semesterGpa || '0.00'}`}
+          badge={cumRating}
+          icon="workspace_premium"
+          tone="primary"
+          ltrValue
+        />
+
+        <StatCard
+          label="ساعات النجاح المنجزة"
+          value={passedHrs}
+          suffix="ساعة معتمدة"
+          progress={passedPercentage}
+          subtitle={`نسبة الإنجاز ${passedPercentage}%`}
+          badge={`متبقي ${remainingHrs} س.م`}
+          icon="school"
+          tone="teal"
+        />
+
+        <StatCard
+          label="المساقات المسجلة حالياً"
+          value={coursesList.length}
+          suffix="مواد"
+          subtitle={`${regHrs} ساعة معتمدة قيد الدراسة`}
+          badge="مثبتة"
+          icon="menu_book"
+          tone="default"
+        />
+
+        <StatCard
+          label="الرصيد المالي"
+          value={data?.financialBalance || '0.00 د.أ'}
+          subtitle={`الساعات المدفوعة: ${data?.paidHours || 0} س`}
+          badge={hasDueBalance ? 'مستحق للدفع' : 'رصيد سليم'}
+          icon="account_balance_wallet"
+          tone={hasDueBalance ? 'rose' : 'teal'}
+          ltrValue
+        />
       </section>
 
-      {/* 5 Stat Bento Grid */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-space-md mb-space-lg sm:mb-space-xl">
-        {/* Stat 1: Cumulative GPA */}
-        <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-sm flex flex-col justify-between relative overflow-hidden group hover:shadow-md transition-shadow border border-surface-container-high/40">
-          <div className="absolute top-0 right-0 w-1.5 h-full bg-primary"></div>
-          <div className="flex items-center justify-between mb-space-sm">
-            <span className="font-label-md text-label-md text-on-surface-variant">المعدل التراكمي (CGPA)</span>
-            <div className="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center text-primary">
-              <span className="material-symbols-outlined text-lg">workspace_premium</span>
-            </div>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="font-headline-xl text-headline-xl font-bold text-primary" dir="ltr">
-              {data?.cumulativeGpa || '0.00'}
-            </span>
-            <span className="font-body-sm text-body-sm text-on-surface-variant">
-              / {isOutOf100 ? '100' : '4.00'}
-            </span>
-          </div>
-          <div className="mt-space-sm flex items-center justify-between pt-space-xs bg-surface-container-low px-2 py-1.5 rounded">
-            <span className="font-label-sm text-label-sm text-on-surface font-semibold">
-              التقدير: {cumRating}
-            </span>
-            <span className="font-label-sm text-label-sm text-secondary font-bold">معتمد</span>
-          </div>
-        </div>
-
-        {/* Stat 2: Semester GPA */}
-        <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-sm flex flex-col justify-between relative overflow-hidden group hover:shadow-md transition-shadow border border-surface-container-high/40">
-          <div className="absolute top-0 right-0 w-1.5 h-full bg-secondary"></div>
-          <div className="flex items-center justify-between mb-space-sm">
-            <span className="font-label-md text-label-md text-on-surface-variant">المعدل الفصلي</span>
-            <div className="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center text-secondary">
-              <span className="material-symbols-outlined text-lg">trending_up</span>
-            </div>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="font-headline-xl text-headline-xl font-bold text-secondary" dir="ltr">
-              {data?.semesterGpa || '0.00'}
-            </span>
-            <span className="font-body-sm text-body-sm text-on-surface-variant">
-              / {isOutOf100 ? '100' : '4.00'}
-            </span>
-          </div>
-          <div className="mt-space-sm flex items-center justify-between pt-space-xs bg-surface-container-low px-2 py-1.5 rounded">
-            <span className="font-label-sm text-label-sm text-on-surface font-semibold">
-              التقدير: {semRating}
-            </span>
-            <span className="font-label-sm text-label-sm text-secondary font-bold">
-              {data?.lastSemesterName || 'الفصل الصيفي 2025/2026'}
-            </span>
-          </div>
-        </div>
-
-        {/* Stat 3: Study Hours Progress */}
-        <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-sm flex flex-col justify-between relative overflow-hidden group hover:shadow-md transition-shadow border border-surface-container-high/40">
-          <div className="absolute top-0 right-0 w-1.5 h-full bg-primary-container"></div>
-          <div className="flex items-center justify-between mb-space-sm">
-            <span className="font-label-md text-label-md text-on-surface-variant">ساعات النجاح المنجزة</span>
-            <div className="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center text-primary">
-              <span className="material-symbols-outlined text-lg">school</span>
-            </div>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="font-headline-xl text-headline-xl font-bold text-primary">{passedHrs}</span>
-            <span className="font-body-sm text-body-sm text-on-surface-variant">ساعة معتمدة</span>
-          </div>
-          <div className="mt-space-sm flex flex-col gap-1.5">
-            <div className="w-full bg-surface-container-high h-2 rounded-full overflow-hidden">
-              <div
-                className="bg-secondary h-full rounded-full transition-all duration-700"
-                style={{ width: `${passedPercentage}%` }}
-              ></div>
-            </div>
-            <div className="flex justify-between items-center font-label-sm text-label-sm text-on-surface-variant">
-              <span>التقدم: {passedPercentage}%</span>
-              <span>متبقي {remainingHrs} س.م</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Stat 4: Financial Status */}
-        <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-sm flex flex-col justify-between relative overflow-hidden group hover:shadow-md transition-shadow border border-surface-container-high/40">
-          <div className="absolute top-0 right-0 w-1.5 h-full bg-secondary"></div>
-          <div className="flex items-center justify-between mb-space-sm">
-            <span className="font-label-md text-label-md text-on-surface-variant">الرصيد المالي الحالي</span>
-            <div className="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center text-secondary">
-              <span className="material-symbols-outlined text-lg">account_balance_wallet</span>
-            </div>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="font-headline-xl text-headline-xl font-bold text-on-surface" dir="ltr">
-              {data?.financialBalance || '0.00 د.أ'}
-            </span>
-          </div>
-          <div className="mt-space-sm flex items-center justify-between pt-space-xs bg-surface-container-low px-2 py-1.5 rounded">
-            <span className="font-label-sm text-label-sm text-secondary font-bold flex items-center gap-1">
-              <span className="material-symbols-outlined text-xs">check_circle</span>
-              مدفوع: {data?.paidHours || 0} س
-            </span>
-            <span className="font-label-sm text-label-sm text-on-surface-variant">
-              {data?.financialBalance?.includes('-') ? 'مستحق للدفع' : 'رصيد سليم'}
-            </span>
-          </div>
-        </div>
-
-        {/* Stat 5: Registered Courses */}
-        <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-sm flex flex-col justify-between relative overflow-hidden group hover:shadow-md transition-shadow border border-surface-container-high/40">
-          <div className="absolute top-0 right-0 w-1.5 h-full bg-on-tertiary-container"></div>
-          <div className="flex items-center justify-between mb-space-sm">
-            <span className="font-label-md text-label-md text-on-surface-variant">المساقات المسجلة</span>
-            <div className="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center text-primary">
-              <span className="material-symbols-outlined text-lg">menu_book</span>
-            </div>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="font-headline-xl text-headline-xl font-bold text-primary">
-              {coursesList.length}
-            </span>
-            <span className="font-body-sm text-body-sm text-on-surface-variant">مواد دراسية</span>
-          </div>
-          <div className="mt-space-sm flex items-center justify-between pt-space-xs bg-surface-container-low px-2 py-1.5 rounded">
-            <span className="font-label-sm text-label-sm text-on-surface">{regHrs} ساعة معتمدة</span>
-            <span className="font-label-sm text-label-sm bg-surface-container-highest text-primary px-2 py-0.5 rounded font-bold">
-              حالة: مثبتة
-            </span>
-          </div>
-        </div>
-      </section>
-
-      {/* Main Bento Section: Lectures & Academic Standing */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-space-lg mb-space-xl">
-        {/* Right Panel (8 Cols): Today's Schedule Table */}
-        <section className="lg:col-span-8 flex flex-col bg-surface-container-lowest rounded-xl shadow-sm p-space-lg border border-surface-container-high/40">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-space-md gap-2 border-b border-surface-container-high/40">
-            <div className="flex items-center gap-space-sm">
-              <div className="w-10 h-10 rounded-lg bg-surface-container-high flex items-center justify-center text-primary">
-                <span className="material-symbols-outlined">schedule</span>
-              </div>
-              <div>
-                <h3 className="font-headline-md text-headline-md text-primary font-bold">
-                  المواد المسجلة في الفصل الحالي
-                </h3>
-                <span className="font-body-sm text-body-sm text-on-surface-variant">
-                  الجدول الأكاديمي المعتمد والمثبت في سجل الطالب
+      {/* Main Content: Registered Courses (8) + Academic Profile & Quick Links (4) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-8">
+          <SectionCard
+            title="المواد المسجلة في الفصل الحالي"
+            subtitle="الجدول الأكاديمي المثبت في سجل الطالب"
+            icon="calendar_month"
+            noPadding
+            headerRight={
+              <StatusBadge variant="primary">
+                {coursesList.length} مواد • {regHrs} ساعة
+              </StatusBadge>
+            }
+            footer={
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-slate-500">
+                  البيانات محدثة ومثراة من جريدة المواد الرسمية.
                 </span>
+                <Link
+                  href="/schedule"
+                  className="inline-flex items-center gap-1 font-semibold text-primary hover:underline shrink-0"
+                >
+                  <span>الجدول والامتحانات</span>
+                  <span className="material-symbols-outlined text-[16px]">chevron_left</span>
+                </Link>
               </div>
-            </div>
-            <div className="inline-flex items-center gap-2 bg-surface-container-low px-3 py-1.5 rounded-lg text-primary font-label-md">
-              <span className="w-2 h-2 rounded-full bg-secondary animate-pulse"></span>
-              <span>{coursesList.length} مساقات مسجلة</span>
-            </div>
-          </div>
-
-          {/* Mobile View: High-clarity Course Cards (sm:hidden) */}
-          <div className="block sm:hidden divide-y divide-surface-container-high/50 mt-space-sm">
-            {coursesList.length > 0 ? (
-              coursesList.map((course, idx) => (
-                <div key={course.courseNumber || idx} className="p-3 flex flex-col gap-1.5 bg-surface-container-lowest">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h4 className="font-bold text-primary text-sm">{course.courseName}</h4>
-                      <div className="flex items-center gap-2 mt-0.5">
-                        <span className="font-mono text-[11px] bg-surface-container-high px-1.5 py-0.5 rounded text-on-surface-variant" dir="ltr">
-                          {course.courseNumber}
-                        </span>
-                        <span className="bg-surface-container-high text-primary px-2 py-0.5 rounded-full text-[11px] font-semibold">
-                          شعبة {course.section || '1'}
+            }
+          >
+            {coursesList.length === 0 ? (
+              <EmptyState
+                icon="event_busy"
+                title="لا توجد مواد مسجلة حالياً"
+                description="يمكنك الانتقال إلى بوابة التسجيل الإلكتروني لإضافة المواد المتاحة في خطتك."
+                action={
+                  <Link
+                    href="/registration"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container transition-colors"
+                  >
+                    <span>الذهاب للتسجيل الإلكتروني</span>
+                  </Link>
+                }
+              />
+            ) : (
+              <>
+                {/* Mobile Cards */}
+                <div className="sm:hidden divide-y divide-slate-100">
+                  {coursesList.map((course, idx) => (
+                    <div key={course.courseNumber || idx} className="p-4 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="text-sm font-bold text-slate-900 truncate">
+                            {course.courseName}
+                          </h3>
+                          <div className="flex items-center gap-2 mt-1">
+                            <span
+                              className="text-[11px] font-mono tabular-nums text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded"
+                              dir="ltr"
+                            >
+                              {course.courseNumber}
+                            </span>
+                            <span className="text-[11px] font-semibold text-primary">
+                              شعبة {course.section || '1'}
+                            </span>
+                          </div>
+                        </div>
+                        <span
+                          className="text-xs font-mono tabular-nums font-semibold text-slate-800 shrink-0"
+                          dir="ltr"
+                        >
+                          {course.time || '—'}
                         </span>
                       </div>
-                    </div>
-                    <span className="font-label-md text-xs font-semibold text-primary font-mono shrink-0" dir="ltr">
-                      {course.time || '—'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-xs text-on-surface-variant pt-1 border-t border-surface-container-high/30">
-                    <span className="flex items-center gap-1">
-                      <span className="material-symbols-outlined text-secondary text-sm">location_on</span>
-                      <span>{course.room || 'تُحدد لاحقاً'}</span>
-                    </span>
-                    <span className="text-[11px] font-medium text-secondary">
-                      {course.days || '—'}
-                    </span>
-                  </div>
-                  {course.instructor && (
-                    <div className="flex items-center gap-1 text-[11px] text-primary/80 font-medium pt-0.5">
-                      <span className="material-symbols-outlined text-secondary text-xs">person</span>
-                      <span>{course.instructor}</span>
-                    </div>
-                  )}
-                </div>
-              ))
-            ) : (
-              <div className="p-6 text-center text-sm text-on-surface-variant">
-                لا توجد مواد مسجلة حالياً في جدول الفصل.
-              </div>
-            )}
-          </div>
-
-          {/* Schedule Table (Desktop & Scrollable) */}
-          <div className="hidden sm:block overflow-x-auto w-full mt-space-sm">
-            <table className="w-full min-w-[640px] text-right border-collapse">
-              <thead>
-                <tr className="bg-surface-container-low text-primary font-label-md">
-                  <th className="py-3 px-space-md rounded-r-lg">المساق والرمز</th>
-                  <th className="py-3 px-space-md">مدرس المساق</th>
-                  <th className="py-3 px-space-md">القاعة والمبنى</th>
-                  <th className="py-3 px-space-md">التوقيت</th>
-                  <th className="py-3 px-space-md">الأيام</th>
-                  <th className="py-3 px-space-md rounded-l-lg text-center">الشعبة</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-surface-container-high/40 text-on-surface font-body-md">
-                {coursesList.length > 0 ? (
-                  coursesList.map((course, idx) => (
-                    <tr
-                      key={course.courseNumber || idx}
-                      className="hover:bg-surface-container-low/70 transition-colors"
-                    >
-                      <td className="py-3.5 px-space-md">
-                        <div className="flex flex-col">
-                          <span className="font-label-lg text-label-lg font-bold text-primary">
-                            {course.courseName}
-                          </span>
-                          <span
-                            className="font-label-sm text-label-sm text-on-surface-variant font-mono"
-                            dir="ltr"
-                          >
-                            {course.courseNumber}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-space-md">
-                        <div className="flex items-center gap-1.5 text-on-surface">
-                          <span className="material-symbols-outlined text-secondary text-base">
-                            person
-                          </span>
-                          <span className="font-medium text-primary text-xs">
-                            {course.instructor || 'هيئة تدريس'}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-space-md">
-                        <div className="flex items-center gap-1.5 text-on-surface">
-                          <span className="material-symbols-outlined text-secondary text-base">
+                      <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
+                        <span className="inline-flex items-center gap-1 truncate">
+                          <span className="material-symbols-outlined text-[15px] text-slate-400">
                             location_on
                           </span>
-                          <span>{course.room || 'تُحدد لاحقاً'}</span>
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-space-md font-label-md font-semibold text-primary" dir="ltr">
-                        {course.time || '—'}
-                      </td>
-                      <td className="py-3.5 px-space-md text-on-surface-variant font-label-sm">
-                        {course.days || '—'}
-                      </td>
-                      <td className="py-3.5 px-space-md text-center">
-                        <span className="bg-surface-container-high text-primary px-2.5 py-1 rounded-full font-label-sm font-semibold">
-                          شعبة {course.section || '1'}
+                          {course.room || 'تُحدد لاحقاً'}
                         </span>
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={6} className="py-8 text-center text-on-surface-variant">
-                      لا توجد مواد مسجلة حالياً في جدول الفصل.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+                        <span className="font-semibold text-teal-700 shrink-0">
+                          {course.days || '—'}
+                        </span>
+                      </div>
+                      {course.instructor && (
+                        <div className="text-[11px] text-slate-500 inline-flex items-center gap-1">
+                          <span className="material-symbols-outlined text-[14px] text-slate-400">
+                            person
+                          </span>
+                          <span>{course.instructor}</span>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
 
-          {/* Footer Micro-bar inside schedule */}
-          <div className="mt-auto pt-space-md flex flex-wrap items-center justify-between text-xs text-on-surface-variant border-t border-surface-container-high/40">
-            <span className="flex items-center gap-1">
-              <span className="material-symbols-outlined text-sm text-secondary">info</span>
-              بيانات الحضور والغياب يتم احتسابها تلقائياً عبر نظام البوابة المركزية.
-            </span>
-            <Link
-              className="text-secondary font-label-md hover:underline flex items-center gap-0.5 cursor-pointer"
-              href="/schedule"
-            >
-              عرض جدول الأسبوع كاملاً
-              <span className="material-symbols-outlined text-sm">chevron_left</span>
-            </Link>
-          </div>
-        </section>
+                {/* Desktop Table */}
+                <div className="hidden sm:block overflow-x-auto">
+                  <table className="w-full text-right border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50/90 border-b border-slate-200/80 text-[11px] font-semibold text-slate-500">
+                        <th className="py-3 px-5">المساق</th>
+                        <th className="py-3 px-4">المدرس</th>
+                        <th className="py-3 px-4">القاعة</th>
+                        <th className="py-3 px-4">الأيام والوقت</th>
+                        <th className="py-3 px-4 text-center">الشعبة</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {coursesList.map((course, idx) => (
+                        <tr
+                          key={course.courseNumber || idx}
+                          className="hover:bg-slate-50/80 transition-colors"
+                        >
+                          <td className="py-3.5 px-5">
+                            <p className="font-bold text-slate-900">{course.courseName}</p>
+                            <p
+                              className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5"
+                              dir="ltr"
+                            >
+                              {course.courseNumber} • {course.creditHours || 3} س.م
+                            </p>
+                          </td>
+                          <td className="py-3.5 px-4 text-slate-700 font-medium">
+                            {course.instructor || 'هيئة التدريس'}
+                          </td>
+                          <td className="py-3.5 px-4 text-slate-600">
+                            {course.room || 'تُحدد لاحقاً'}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <span className="font-semibold text-slate-800 block">
+                              {course.days || '—'}
+                            </span>
+                            <span
+                              className="text-[11px] font-mono tabular-nums text-slate-500"
+                              dir="ltr"
+                            >
+                              {course.time || '—'}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-center">
+                            <span className="inline-flex items-center justify-center min-w-8 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono tabular-nums font-semibold">
+                              {course.section || '1'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </SectionCard>
+        </div>
 
-        {/* Left Panel (4 Cols): Academic Standing & Warnings Card */}
-        <section className="lg:col-span-4 flex flex-col gap-space-md">
-          {/* Status Box */}
-          <div className="bg-surface-container-lowest rounded-xl shadow-sm p-space-lg flex flex-col gap-4 h-full border border-surface-container-high/40">
-            <div className="flex items-center justify-between pb-3 border-b border-surface-container-high/40">
-              <span className="font-semibold text-sm text-on-surface">الملف الأكاديمي</span>
-              <span className="flex items-center gap-1 text-xs text-secondary font-semibold">
-                <span className="material-symbols-outlined text-base">check_circle</span>
+        {/* Left Column: Academic Profile + Quick Actions */}
+        <div className="lg:col-span-4 space-y-6">
+          <SectionCard
+            title="الملف الأكاديمي"
+            icon="badge"
+            headerRight={
+              <StatusBadge variant="success" icon="check_circle">
                 {data?.academicStatus || 'منتظم'}
-              </span>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              {/* Military Service - only if has value */}
-              {(data?.militaryStatus || data?.militaryExpireDate) && (
-                <div className="flex items-center justify-between p-2.5 rounded-lg bg-surface-container-low">
-                  <span className="text-xs text-on-surface-variant">خدمة العلم</span>
-                  <span className="text-secondary font-bold text-xs">
-                    {data?.militaryStatus || `ينتهي: ${data?.militaryExpireDate}`}
-                  </span>
-                </div>
-              )}
-
-              {/* Acceptance Notes - only if > 0 */}
-              {(data?.acceptanceNotesCount ?? 0) > 0 && (
-                <div className="flex items-center justify-between p-2.5 rounded-lg bg-warning-container/30">
-                  <span className="text-xs text-on-surface-variant">ملاحظات القبول</span>
-                  <span className="bg-warning text-on-warning font-bold px-2 py-0.5 rounded text-xs">
-                    {data?.acceptanceNotesCount} ملاحظات
-                  </span>
-                </div>
-              )}
-
-              {/* Financial Notes - only if > 0 */}
-              {(data?.financialNotesCount ?? 0) > 0 && (
-                <div className="flex items-center justify-between p-2.5 rounded-lg bg-error-container/30">
-                  <span className="text-xs text-on-surface-variant">ملاحظات مالية</span>
-                  <span className="bg-error text-on-error font-bold px-2 py-0.5 rounded text-xs">
-                    {data?.financialNotesCount} ملاحظات
-                  </span>
-                </div>
-              )}
-
-              {/* Advisor */}
-              <div className="flex items-center justify-between p-2.5 rounded-lg bg-surface-container-low">
-                <span className="text-xs text-on-surface-variant">المرشد الأكاديمي</span>
-                <span className="text-primary font-semibold text-xs">
-                  {data?.advisor && data.advisor !== '—' ? data.advisor : 'عمادة الكلية'}
-                </span>
+              </StatusBadge>
+            }
+          >
+            <dl className="divide-y divide-slate-100 text-xs">
+              <div className="py-2.5 flex items-center justify-between gap-3">
+                <dt className="text-slate-500">الرقم الجامعي</dt>
+                <dd className="font-mono tabular-nums font-bold text-slate-900" dir="ltr">
+                  {data?.studentId || '—'}
+                </dd>
               </div>
-
-              {/* No issues state */}
-              {(data?.acceptanceNotesCount ?? 0) === 0 && (data?.financialNotesCount ?? 0) === 0 && (
-                <div className="flex items-center gap-2 p-3 rounded-lg bg-secondary/10 text-secondary">
-                  <span className="material-symbols-outlined text-lg">task_alt</span>
-                  <span className="text-xs font-semibold">لا توجد ملاحظات أو تنبيهات</span>
+              <div className="py-2.5 flex items-center justify-between gap-3">
+                <dt className="text-slate-500">التخصص</dt>
+                <dd className="font-semibold text-slate-800 text-left">
+                  {data?.major || '—'}
+                </dd>
+              </div>
+              <div className="py-2.5 flex items-center justify-between gap-3">
+                <dt className="text-slate-500">الخطة الدراسية</dt>
+                <dd className="font-semibold text-slate-800">{data?.studyPlan || '—'}</dd>
+              </div>
+              <div className="py-2.5 flex items-center justify-between gap-3">
+                <dt className="text-slate-500">المرشد الأكاديمي</dt>
+                <dd className="font-semibold text-slate-800 text-left">
+                  {data?.advisor && data.advisor !== '—' ? data.advisor : 'عمادة الكلية'}
+                </dd>
+              </div>
+              <div className="py-2.5 flex items-center justify-between gap-3">
+                <dt className="text-slate-500">آخر فصل مرصود</dt>
+                <dd className="font-semibold text-slate-800">{data?.lastSemesterName || '—'}</dd>
+              </div>
+              {(data?.militaryStatus || data?.militaryExpireDate) && (
+                <div className="py-2.5 flex items-center justify-between gap-3">
+                  <dt className="text-slate-500">خدمة العلم</dt>
+                  <dd className="font-semibold text-teal-700">
+                    {data?.militaryStatus || data?.militaryExpireDate}
+                  </dd>
                 </div>
               )}
+              {(data?.acceptanceNotesCount ?? 0) > 0 && (
+                <div className="py-2.5 flex items-center justify-between gap-3">
+                  <dt className="text-slate-500">ملاحظات القبول</dt>
+                  <dd>
+                    <StatusBadge variant="warning">
+                      {data?.acceptanceNotesCount} ملاحظات
+                    </StatusBadge>
+                  </dd>
+                </div>
+              )}
+              {(data?.financialNotesCount ?? 0) > 0 && (
+                <div className="py-2.5 flex items-center justify-between gap-3">
+                  <dt className="text-slate-500">ملاحظات مالية</dt>
+                  <dd>
+                    <StatusBadge variant="danger">
+                      {data?.financialNotesCount} ملاحظات
+                    </StatusBadge>
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </SectionCard>
+
+          <SectionCard
+            title="أولوية التسجيل للفصل القادم"
+            icon="auto_awesome"
+            headerRight={
+              <Link
+                href="/advising"
+                className="text-xs font-semibold text-primary hover:underline inline-flex items-center gap-0.5"
+              >
+                <span>{advisingPreview.connected ? 'عرض الكل' : 'ربط الآن'}</span>
+                <span className="material-symbols-outlined text-[15px]">chevron_left</span>
+              </Link>
+            }
+          >
+            {advisingPreview.connected && advisingPreview.topCourses.length > 0 ? (
+              <div className="space-y-2.5">
+                {advisingPreview.topCourses.map((c) => (
+                  <div
+                    key={c.courseNumber}
+                    className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 truncate">
+                        #{c.rank} {c.courseName}
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        تفتح {c.unlocksCount} مادة • {c.peerPassPct}% من الزملاء
+                      </p>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary text-[11px] font-mono tabular-nums font-bold shrink-0">
+                      {c.priorityScore}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  اربط نظام الإرشاد الأكاديمي للكلية لعرض أعلى المواد أولوية للتسجيل وشجرة المتطلبات الرسمية.
+                </p>
+                <Link
+                  href="/advising"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary hover:bg-primary-container text-white text-xs font-semibold transition-colors"
+                >
+                  <span className="material-symbols-outlined text-[15px]">link</span>
+                  <span>فتح الإرشاد الذكي</span>
+                </Link>
+              </div>
+            )}
+          </SectionCard>
+
+          <SectionCard title="وصول سريع" icon="bolt">
+            <div className="grid grid-cols-2 gap-2.5">
+              {[
+                { href: '/grades', label: 'كشف العلامات', icon: 'fact_check' },
+                { href: '/plan', label: 'الخطة الشجرية', icon: 'account_tree' },
+                { href: '/registration', label: 'التسجيل الإلكتروني', icon: 'app_registration' },
+                { href: '/registration/expansion', label: 'توسعة شعبة', icon: 'open_in_full' },
+              ].map((link) => (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  className="flex items-center gap-2 p-3 rounded-xl border border-slate-200/80 bg-slate-50/50 hover:bg-slate-100/80 hover:border-slate-300 text-xs font-semibold text-slate-700 hover:text-primary transition-colors"
+                >
+                  <span className="material-symbols-outlined text-[18px] text-slate-400">
+                    {link.icon}
+                  </span>
+                  <span className="truncate">{link.label}</span>
+                </Link>
+              ))}
             </div>
-          </div>
-        </section>
+          </SectionCard>
+        </div>
       </div>
     </div>
   );

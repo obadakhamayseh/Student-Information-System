@@ -1,4 +1,5 @@
 import { PlanCourse, StudyPlanData } from '@/lib/schemas/plan.schema';
+import type { AdvisingFullData, AdvisingNodeStatus } from '@/lib/schemas/advising.schema';
 import {
   getOfficialCreditHours,
   getOfficialPrerequisite,
@@ -16,6 +17,15 @@ export interface PlannedCourseItem extends PlanCourse {
   isElectiveChoice?: boolean;
   electiveCategoryName?: string;
   isRemedial?: boolean;
+  // حقول الإرشاد الأكاديمي الذكي (من eportal.mutah.edu.jo/advising_app)
+  priorityScore?: number;
+  advisingRank?: number;
+  peerPassPct?: number;
+  isCoreMajor?: boolean;
+  linkedLabOf?: string;
+  conditionalPrereq?: string;
+  advisingStatus?: AdvisingNodeStatus;
+  advisingTier?: number;
 }
 
 export interface RoadmapSemester {
@@ -81,6 +91,15 @@ export interface RoadmapResult {
     remedialRemaining: number;
   };
   categoriesSummary: RoadmapCategorySummary[];
+  advisingIntegrated?: boolean;
+  advisingStats?: {
+    priorityCoursesCount: number;
+    topPriorityCourse?: {
+      courseNumber: string;
+      courseName: string;
+      priorityScore: number;
+    };
+  };
 }
 
 export interface RoadmapConfig {
@@ -89,6 +108,7 @@ export interface RoadmapConfig {
   maxRegularHours: number;
   maxSummerHours: number;
   startSemesterName?: string;
+  useAdvisingPriority?: boolean;
 }
 
 export const DEFAULT_ROADMAP_CONFIG: RoadmapConfig = {
@@ -97,6 +117,7 @@ export const DEFAULT_ROADMAP_CONFIG: RoadmapConfig = {
   maxRegularHours: 16,
   maxSummerHours: 9,
   startSemesterName: 'الفصل الأول (2026/2027)',
+  useAdvisingPriority: true,
 };
 
 /**
@@ -161,9 +182,24 @@ export function getCourseDifficulty(
  */
 export function generateGraduationRoadmap(
   planData: StudyPlanData,
-  config: Partial<RoadmapConfig> = {}
+  config: Partial<RoadmapConfig> = {},
+  advisingData?: AdvisingFullData | null
 ): RoadmapResult {
   const cfg: RoadmapConfig = { ...DEFAULT_ROADMAP_CONFIG, ...config };
+  const hasAdvising = Boolean(
+    advisingData &&
+      advisingData.connected &&
+      ((advisingData.recommendedCourses?.length ?? 0) > 0 ||
+        (advisingData.graph?.nodes?.length ?? 0) > 0)
+  );
+  const useAdvisingPriority = hasAdvising && cfg.useAdvisingPriority !== false;
+
+  const advisingRecMap = new Map(
+    (advisingData?.recommendedCourses || []).map((c) => [normalizeCourseCode(c.courseNumber), c])
+  );
+  const advisingNodeMap = new Map(
+    (advisingData?.graph?.nodes || []).map((n) => [normalizeCourseCode(n.courseNumber), n])
+  );
 
   const allCourses = planData.courses || [];
   const rawCategories = planData.categories || [];
@@ -713,11 +749,62 @@ export function generateGraduationRoadmap(
     };
   }
 
-  // 4. فرز المساقات وجدولة الأولويات
+  // 4. إثراء جميع المساقات ببيانات الإرشاد الأكاديمي (نقاط الأولوية، شجرة المتطلبات، نسبة الزملاء)
+  const enrichWithAdvising = (course: PlannedCourseItem): PlannedCourseItem => {
+    if (!hasAdvising) return course;
+    const normCode = normalizeCourseCode(course.courseNumber);
+    const rec = advisingRecMap.get(normCode);
+    const node = advisingNodeMap.get(normCode);
+    if (!rec && !node) return course;
+
+    const unlockedCount = Math.max(
+      course.unlockedCount || 0,
+      rec?.unlocksCount ?? 0,
+      node?.unlocks.length ?? 0
+    );
+    const priorityScore = rec?.priorityScore ?? node?.priorityScore;
+    const peerPassPct = rec?.peerPassPct ?? node?.peerPassPct;
+    const conditionalPrereq = rec?.conditionalPrereq ?? node?.conditionalPrereq;
+
+    let reason = course.reason;
+    if (rec) {
+      if (rec.linkedLabOf) {
+        reason = `أولوية إرشاد #${rec.rank} (${rec.priorityScore} نقطة) — مختبر مرتبط بالمادة ${rec.linkedLabOf}`;
+      } else if (rec.conditionalPrereq) {
+        reason = `أولوية إرشاد #${rec.rank} (${rec.priorityScore} نقطة) — مشروط بالنجاح في ${rec.conditionalPrereq}`;
+      } else {
+        reason = `أولوية إرشاد #${rec.rank} (${rec.priorityScore} نقطة) — تفتح ${rec.unlocksCount} مادة واجتازها ${rec.peerPassPct}% من الدفعة`;
+      }
+    }
+
+    return {
+      ...course,
+      reason,
+      unlockedCount,
+      priorityScore,
+      advisingRank: rec?.rank,
+      peerPassPct,
+      isCoreMajor: rec?.isCoreMajor,
+      linkedLabOf: rec?.linkedLabOf,
+      conditionalPrereq,
+      advisingStatus: node?.status,
+      advisingTier: node?.tier,
+      isCriticalPath:
+        course.isCriticalPath ||
+        (priorityScore !== undefined && priorityScore >= 20) ||
+        unlockedCount > 0,
+    };
+  };
+
+  for (let idx = 0; idx < scheduledDegreePool.length; idx++) {
+    scheduledDegreePool[idx] = enrichWithAdvising(scheduledDegreePool[idx]);
+  }
+
+  // فرز المساقات وجدولة الأولويات
   // - المواد الاستدراكية توضع بأول فصل
   // - مشروع تخرج 2 يوضع دائماً بالفصل الأخير (فصل التخرج)
   // - مشروع تخرج 1 يوضع قبل مشروع تخرج 2 بفصل على الأقل
-  // - المواد التأسيسية الأقل مستوى أولاً
+  // - عند توفر الإرشاد الذكي: الأعلى نقاط أولوية وأكثر فتحاً للمواد اللاحقة أولاً
   const proj2Index = scheduledDegreePool.findIndex(
     (c) => c.courseName.includes('مشروع تخرج 2') || c.courseNumber.endsWith('492')
   );
@@ -739,6 +826,20 @@ export function generateGraduationRoadmap(
 
   // ترتيب الحوض العام
   scheduledDegreePool.sort((a, b) => {
+    if (useAdvisingPriority) {
+      const scoreA = a.priorityScore ?? -1;
+      const scoreB = b.priorityScore ?? -1;
+      if (scoreA !== scoreB) return scoreB - scoreA;
+
+      const unlocksA = a.unlockedCount ?? 0;
+      const unlocksB = b.unlockedCount ?? 0;
+      if (unlocksA !== unlocksB) return unlocksB - unlocksA;
+
+      if (a.advisingTier !== undefined && b.advisingTier !== undefined && a.advisingTier !== b.advisingTier) {
+        return a.advisingTier - b.advisingTier;
+      }
+    }
+
     // المسار الحرج أولاً
     if (a.isCriticalPath && !b.isCriticalPath) return -1;
     if (!a.isCriticalPath && b.isCriticalPath) return 1;
@@ -767,6 +868,17 @@ export function generateGraduationRoadmap(
     .forEach((c) => {
       completedCourseCodes.add(normalizeCourseCode(c.courseNumber));
     });
+  // إضافة المواد المكتملة من نظام الإرشاد الأكاديمي إن وُجدت
+  if (hasAdvising) {
+    advisingData?.completedCourses?.forEach((c) => {
+      completedCourseCodes.add(normalizeCourseCode(c.courseNumber));
+    });
+    advisingData?.graph?.nodes
+      ?.filter((n) => n.status === 'completed')
+      .forEach((n) => {
+        completedCourseCodes.add(normalizeCourseCode(n.courseNumber));
+      });
+  }
   // امتحانات المستوى والمقررات الاستدراكية المعفاة
   completedCourseCodes.add('1801096');
   completedCourseCodes.add('1802096');
@@ -914,24 +1026,28 @@ export function generateGraduationRoadmap(
         candidate.creditHours
       );
 
-      // فحص المتطلب السابق الأكاديمي بدقة:
-      const prereqCode = getOfficialPrerequisiteCode(candidate.courseNumber);
-      const isCoreq = isCourseCorequisite(candidate.courseNumber);
+      // فحص المتطلبات السابقة الأكاديمية بدقة (يدمج شجرة الإرشاد الحقيقية + الكتالوج الرسمي):
+      const prereqCodes = new Set<string>();
+      const catalogPrereq = getOfficialPrerequisiteCode(candidate.courseNumber);
+      if (catalogPrereq) prereqCodes.add(normalizeCourseCode(catalogPrereq));
+      const graphNode = advisingNodeMap.get(normalizeCourseCode(candidate.courseNumber));
+      if (graphNode?.prerequisites?.length) {
+        graphNode.prerequisites.forEach((p) => prereqCodes.add(normalizeCourseCode(p)));
+      }
+      const isCoreq = isCourseCorequisite(candidate.courseNumber) || Boolean(candidate.linkedLabOf);
 
       let isPrereqMet = true;
-      if (prereqCode) {
-        const normPrereq = normalizeCourseCode(prereqCode);
+      for (const normPrereq of prereqCodes) {
         if (!completedCourseCodes.has(normPrereq)) {
-          // إذا كان متطلب مرافق (أو يرافق)، يمكن دراسته إذا كان متطلبه مسجلاً بنفس الفصل
-          if (
+          // إذا كان متطلب مرافق (أو مختبر مرتبط)، يمكن دراسته إذا كان متطلبه مسجلاً بنفس الفصل
+          const allowSameTerm =
             isCoreq &&
             currentSemesterCourses.some(
               (c) => normalizeCourseCode(c.courseNumber) === normPrereq
-            )
-          ) {
-            isPrereqMet = true;
-          } else {
+            );
+          if (!allowSameTerm) {
             isPrereqMet = false;
+            break;
           }
         }
       }
@@ -941,10 +1057,13 @@ export function generateGraduationRoadmap(
         continue;
       }
 
-      // تجنب وضع مساقات تخصص عليا بدون مساقات تمهيدية في الصيفي إلا إذا كان فصل تخرج
+      // تجنب وضع مساقات تخصص عليا بدون مساقات تمهيدية في الصيفي إلا إذا كانت عالية الأولوية أو فصل تخرج
+      const isHighAdvisingPriority =
+        useAdvisingPriority && (candidate.priorityScore ?? 0) >= 20;
       if (
         isSummer &&
         !canGraduateThisTerm &&
+        !isHighAdvisingPriority &&
         candidate.level >= 4 &&
         pool.some((p) => p.category.includes('جامع') || p.level <= 2)
       ) {
@@ -1134,6 +1253,12 @@ export function generateGraduationRoadmap(
   const futureSemesters = semesters.filter((s) => !s.isCurrentSemester);
   const futureSemestersCount = futureSemesters.length;
 
+  const allPlannedFuture = futureSemesters.flatMap((s) => s.courses);
+  const advisingScoredCourses = allPlannedFuture
+    .filter((c) => c.priorityScore !== undefined)
+    .sort((a, b) => (b.priorityScore ?? 0) - (a.priorityScore ?? 0));
+  const topAdvisingPlanned = advisingScoredCourses[0];
+
   return {
     semesters,
     totalRemainingHours,
@@ -1149,5 +1274,18 @@ export function generateGraduationRoadmap(
     progressPercent,
     stats,
     categoriesSummary,
+    advisingIntegrated: hasAdvising,
+    advisingStats: hasAdvising
+      ? {
+          priorityCoursesCount: advisingScoredCourses.length,
+          topPriorityCourse: topAdvisingPlanned
+            ? {
+                courseNumber: topAdvisingPlanned.courseNumber,
+                courseName: topAdvisingPlanned.courseName,
+                priorityScore: topAdvisingPlanned.priorityScore || 0,
+              }
+            : undefined,
+        }
+      : undefined,
   };
 }
