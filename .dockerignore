@@ -1,0 +1,27 @@
+# Dependencies & build output
+node_modules
+.next
+out
+coverage
+*.tsbuildinfo
+
+# Environment & secrets (NEVER bake into image)
+.env
+.env*.local
+.env.production
+.env.development
+*.pem
+
+# Git & editor files
+.git
+.gitignore
+.vscode
+.idea
+
+# Local scratch & test artifacts
+scratch
+scratch_fetch.html
+fixtures
+*.log
+npm-debug.log*
+AI_Roadmap.md

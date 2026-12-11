@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: mutah-sis
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MUTAH_BASE_URL
+        value: https://app.mutah.edu.jo/studreg
+      - key: SESSION_SECRET
+        generateValue: true
